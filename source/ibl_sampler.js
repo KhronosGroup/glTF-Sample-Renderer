@@ -45,155 +45,64 @@ class iblSampler {
     }
 
     prepareTextureData(image) {
-        let texture = {
-            internalFormat: this.gl.RGB32F,
-            format: this.gl.RGB,
-            type: this.gl.FLOAT,
-            data: undefined
-        };
-
-        // Reset scaling of hdrs
-        this.scaleValue = 1.0;
-
-        if (
-            this.supportedFormats.includes("FLOAT") == false &&
-            this.supportedFormats.includes("HALF_FLOAT") == false
-        ) {
-            texture.internalFormat = this.internalFormat();
-            texture.format = this.gl.RGBA;
-            texture.type = this.gl.UNSIGNED_BYTE;
-
-            const numPixels = image.dataFloat.length / 3;
-
-            let max_value = 0.0;
-            let clamped_sum = 0.0;
-            let diff_sum = 0.0;
-
-            for (let i = 0, src = 0, dst = 0; i < numPixels; ++i, src += 3, dst += 4) {
-                let max_component = Math.max(
-                    image.dataFloat[src + 0],
-                    image.dataFloat[src + 1],
-                    image.dataFloat[src + 2]
-                );
-                if (max_component > 1.0) {
-                    diff_sum += max_component - 1.0;
-                }
-                clamped_sum += Math.min(max_component, 1.0);
-
-                max_value = Math.max(max_component, max_value);
-            }
-
-            let scaleFactor = 1.0;
-            if (clamped_sum > 1.0) {
-                // Apply global scale factor to compensate for intensity lost when clamping
-                scaleFactor = (clamped_sum + diff_sum) / clamped_sum;
-            }
-
-            if (max_value > 1.0) {
-                console.warn(
-                    "Environment light intensity cannot be displayed correctly on this device"
-                );
-            }
-
-            texture.data = new Uint8Array(numPixels * 4);
-            for (let i = 0, src = 0, dst = 0; i < numPixels; ++i, src += 3, dst += 4) {
-                // copy the pixels and pad the alpha channel
-                texture.data[dst + 0] = Math.min(image.dataFloat[src + 0] * 255, 255);
-                texture.data[dst + 1] = Math.min(image.dataFloat[src + 1] * 255, 255);
-                texture.data[dst + 2] = Math.min(image.dataFloat[src + 2] * 255, 255);
-                texture.data[dst + 3] = 255; // unused
-            }
-
-            this.scaleValue = scaleFactor;
-            return texture;
-        }
-
         const numPixels = image.dataFloat.length / 3;
-        texture.data = new Float32Array(numPixels * 4);
 
-        let max_value = 0.0;
-        for (let i = 0, src = 0, dst = 0; i < numPixels; ++i, src += 3, dst += 4) {
-            // pad the alpha channel
-            // workaround for node-gles not supporting RGB32F -> convert to RGBA32F
-            texture.data[dst] = image.dataFloat[src];
-            texture.data[dst + 1] = image.dataFloat[src + 1];
-            texture.data[dst + 2] = image.dataFloat[src + 2];
-            texture.data[dst + 3] = 1.0; // unused
-
-            let max_component = Math.max(
-                image.dataFloat[src + 0],
-                image.dataFloat[src + 1],
-                image.dataFloat[src + 2]
-            );
-            max_value = Math.max(max_component, max_value);
+        // Peak value, so an out-of-range HDR can be re-scaled rather than clipped.
+        let maxValue = 0.0;
+        for (let i = 0; i < image.dataFloat.length; i++) {
+            maxValue = Math.max(maxValue, image.dataFloat[i]);
         }
 
-        if (max_value > 65504.0) {
-            // We need float (32 bit) to support value range
-            if (this.supportedFormats.includes("FLOAT")) {
-                // Remove HALF_FLOAT from supported list as we require a higher value range
-                this.supportedFormats.splice(this.supportedFormats.indexOf("HALF_FLOAT"), 1);
-            } else {
-                console.warn("Supported texture formats do not support HDR value range ");
-                console.warn(
-                    "Environment light intensity cannot be displayed correctly on this device"
-                );
+        const hasFloat = this.supportedFormats.includes("FLOAT");
+        const hasHalfFloat = this.supportedFormats.includes("HALF_FLOAT");
 
-                // Recalcualte texture data to fit in half_float range
-                let clamped_sum = 0.0;
-                let diff_sum = 0.0;
-                const max_range = 65504.0;
-                for (let i = 0, src = 0, dst = 0; i < numPixels; ++i, src += 3, dst += 4) {
-                    texture.data[dst] = Math.min(image.dataFloat[src], max_range);
-                    texture.data[dst + 1] = Math.min(image.dataFloat[src + 1], max_range);
-                    texture.data[dst + 2] = Math.min(image.dataFloat[src + 2], max_range);
-                    texture.data[dst + 3] = 1.0; // unused
-
-                    let max_component = Math.max(
-                        image.dataFloat[src + 0],
-                        image.dataFloat[src + 1],
-                        image.dataFloat[src + 2]
-                    );
-                    if (max_component > max_range) {
-                        diff_sum += max_component - max_range;
-                    }
-                    clamped_sum += Math.min(max_component, max_range);
-                }
-                if (clamped_sum > 1.0) {
-                    // Apply global scale factor to compensate for intensity lost when clamping
-                    this.scaleValue = (clamped_sum + diff_sum) / clamped_sum;
-                }
+        // 32-bit float holds any HDR range, so it never needs re-scaling. For the
+        // smaller formats, re-scale the whole HDR to fit and keep the reciprocal as
+        // `scaleValue`, which the renderer applies at the end to restore the absolute
+        // brightness. Relative brightness is preserved; only precision is lost.
+        this.scaleValue = 1.0;
+        if (hasFloat && maxValue > 65504.0) {
+            const index = this.supportedFormats.indexOf("HALF_FLOAT");
+            if (index !== -1) {
+                this.supportedFormats.splice(index, 1);
             }
+        } else if (hasHalfFloat && maxValue > 65504.0) {
+            this.scaleValue = maxValue / 65504.0;
+        } else if (!hasFloat && !hasHalfFloat && maxValue > 1.0) {
+            this.scaleValue = maxValue;
         }
 
-        if (
-            image.dataFloat instanceof Float32Array &&
-            this.supportedFormats.includes("HALF_FLOAT")
-        ) {
-            texture.internalFormat = this.internalFormat();
-            texture.format = this.gl.RGBA;
-            texture.type = this.gl.FLOAT;
+        const inv = 1.0 / this.scaleValue;
 
-            return texture;
+        if (!hasFloat && !hasHalfFloat) {
+            const data = new Uint8Array(numPixels * 4);
+            for (let i = 0, src = 0, dst = 0; i < numPixels; i++, src += 3, dst += 4) {
+                data[dst] = Math.min(image.dataFloat[src] * inv * 255, 255);
+                data[dst + 1] = Math.min(image.dataFloat[src + 1] * inv * 255, 255);
+                data[dst + 2] = Math.min(image.dataFloat[src + 2] * inv * 255, 255);
+                data[dst + 3] = 255;
+            }
+            return {
+                internalFormat: this.internalFormat(),
+                format: this.gl.RGBA,
+                type: this.gl.UNSIGNED_BYTE,
+                data
+            };
         }
 
-        if (image.dataFloat instanceof Float32Array && this.supportedFormats.includes("FLOAT")) {
-            texture.internalFormat = this.gl.RGBA32F;
-            texture.format = this.gl.RGBA;
-            texture.type = this.gl.FLOAT;
-
-            return texture;
+        const data = new Float32Array(numPixels * 4);
+        for (let i = 0, src = 0, dst = 0; i < numPixels; i++, src += 3, dst += 4) {
+            data[dst] = image.dataFloat[src] * inv;
+            data[dst + 1] = image.dataFloat[src + 1] * inv;
+            data[dst + 2] = image.dataFloat[src + 2] * inv;
+            data[dst + 3] = 1.0;
         }
-
-        if (typeof Image !== "undefined" && image instanceof Image) {
-            texture.internalFormat = this.gl.RGBA8;
-            texture.format = this.gl.RGBA;
-            texture.type = this.gl.UNSIGNED_BYTE;
-            texture.data = image;
-            return texture;
-        }
-
-        console.error("loadTextureHDR failed, unsupported HDR image");
+        return {
+            internalFormat: this.internalFormat(),
+            format: this.gl.RGBA,
+            type: this.gl.FLOAT,
+            data
+        };
     }
 
     loadTextureHDR(image) {
@@ -460,12 +369,6 @@ class iblSampler {
             shader.updateUniform("u_distribution", distribution);
             shader.updateUniform("u_currentFace", i);
             shader.updateUniform("u_isGeneratingLUT", 0);
-            if (this.supportedFormat === "BYTE") {
-                shader.updateUniform("u_floatTexture", 0);
-            } else {
-                shader.updateUniform("u_floatTexture", 1);
-            }
-            shader.updateUniform("u_intensityScale", this.scaleValue);
 
             //fullscreen triangle
             this.gl.drawArrays(this.gl.TRIANGLES, 0, 3);

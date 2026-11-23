@@ -22,12 +22,6 @@ uniform  int u_distribution; // enum
 uniform int u_currentFace;
 uniform int u_isGeneratingLUT;
 
-// 0: Byte Target Texture (normalized) 
-// 1: Float Target Texture
-uniform int u_floatTexture; 
-
-uniform  float u_intensityScale;
-
 //layout (location = 0) in vec2 inUV;
 in vec2 texCoord;
 
@@ -308,7 +302,7 @@ vec3 filterColor(vec3 N)
         if(u_distribution == cLambertian)
         {
             // sample lambertian at a lower resolution to avoid fireflies
-            vec3 lambertian = textureLod(u_cubemapTexture, H, lod).rgb * u_intensityScale;
+            vec3 lambertian = textureLod(u_cubemapTexture, H, lod).rgb;
 
             //// the below operations cancel each other out
             // lambertian *= NdotH; // lamberts law
@@ -331,7 +325,7 @@ vec3 filterColor(vec3 N)
                     // without this the roughness=0 lod is too high
                     lod = u_lodBias;
                 }
-                vec3 sampleColor = textureLod(u_cubemapTexture, L, lod).rgb * u_intensityScale;
+                vec3 sampleColor = textureLod(u_cubemapTexture, L, lod).rgb;
                 color += sampleColor * NdotL;
                 weight += NdotL;
             }
@@ -459,13 +453,6 @@ void main()
     }
  
     fragmentColor.a = 1.0;
-    
-    if(u_floatTexture == 0) 
-    { 
-        float maxV = max(max(color.r,color.g),color.b);   
-        color /= u_intensityScale;       
-        color = clamp(color, 0.0f, 1.0f);
-    }
     
     fragmentColor.rgb = color;
 }
