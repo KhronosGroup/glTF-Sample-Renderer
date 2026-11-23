@@ -1,6 +1,7 @@
 import { ShaderCache } from "./Renderer/shader_cache.js";
 import iblFiltering from "./shaders/ibl_filtering.frag";
 import panoramaToCubeMap from "./shaders/panorama_to_cubemap.frag";
+import cubemapDownsample from "./shaders/cubemap_downsample.frag";
 import debugOutput from "./shaders/debug.frag";
 import fullscreenShader from "./shaders/fullscreen.vert";
 
@@ -38,6 +39,7 @@ class iblSampler {
 
         shaderSources.set("fullscreen.vert", fullscreenShader);
         shaderSources.set("panorama_to_cubemap.frag", panoramaToCubeMap);
+        shaderSources.set("cubemap_downsample.frag", cubemapDownsample);
         shaderSources.set("ibl_filtering.frag", iblFiltering);
         shaderSources.set("debug.frag", debugOutput);
 
@@ -163,18 +165,25 @@ class iblSampler {
         const targetTexture = this.gl.createTexture();
         this.gl.bindTexture(this.gl.TEXTURE_CUBE_MAP, targetTexture);
 
-        for (let i = 0; i < 6; ++i) {
-            this.gl.texImage2D(
-                this.gl.TEXTURE_CUBE_MAP_POSITIVE_X + i,
-                0,
-                this.internalFormat(),
-                this.textureSize,
-                this.textureSize,
-                0,
-                this.gl.RGBA,
-                this.textureTargetType(),
-                null
-            );
+        // Allocate every mip level up front. glGenerateMipmap fills the levels but
+        // does not create them, and on Mali GPUs the generated mips are undefined
+        // unless each level already exists.
+        const levelCount = withMipmaps ? Math.floor(Math.log2(this.textureSize)) + 1 : 1;
+        for (let level = 0; level < levelCount; level++) {
+            const size = this.textureSize >> level;
+            for (let face = 0; face < 6; face++) {
+                this.gl.texImage2D(
+                    this.gl.TEXTURE_CUBE_MAP_POSITIVE_X + face,
+                    level,
+                    this.internalFormat(),
+                    size,
+                    size,
+                    0,
+                    this.gl.RGBA,
+                    this.textureTargetType(),
+                    null
+                );
+            }
         }
 
         if (withMipmaps) {
@@ -254,12 +263,6 @@ class iblSampler {
         this.ggxTextureID = this.createCubemapTexture(true);
         this.sheenTextureID = this.createCubemapTexture(true);
 
-        this.gl.bindTexture(this.gl.TEXTURE_CUBE_MAP, this.ggxTextureID);
-        this.gl.generateMipmap(this.gl.TEXTURE_CUBE_MAP);
-
-        this.gl.bindTexture(this.gl.TEXTURE_CUBE_MAP, this.sheenTextureID);
-        this.gl.generateMipmap(this.gl.TEXTURE_CUBE_MAP);
-
         this.mipmapLevels = Math.floor(Math.log2(this.textureSize)) + 1 - this.lowestMipLevel;
     }
 
@@ -316,7 +319,45 @@ class iblSampler {
         }
 
         this.gl.bindTexture(this.gl.TEXTURE_CUBE_MAP, this.cubemapTextureID);
-        this.gl.generateMipmap(this.gl.TEXTURE_CUBE_MAP);
+        this.generateCubemapMips(
+            this.cubemapTextureID,
+            Math.floor(Math.log2(this.textureSize)) + 1
+        );
+    }
+
+    // Generates a cubemap's mip chain by repeatedly downsampling level 0.
+    // glGenerateMipmap is avoided because it produces undefined mips on some
+    // (notably Mali) GPUs when the texture uses a float format.
+    generateCubemapMips(cubemap, levelCount) {
+        const vertexHash = this.shaderCache.selectShader("fullscreen.vert", []);
+        const fragmentHash = this.shaderCache.selectShader("cubemap_downsample.frag", []);
+        const shader = this.shaderCache.getShaderProgram(fragmentHash, vertexHash);
+        this.gl.useProgram(shader.program);
+
+        const location = this.gl.getUniformLocation(shader.program, "u_cubemap");
+        this.gl.uniform1i(location, 0);
+        this.gl.activeTexture(this.gl.TEXTURE0);
+        this.gl.bindTexture(this.gl.TEXTURE_CUBE_MAP, cubemap);
+
+        for (let level = 1; level < levelCount; level++) {
+            const sourceSize = this.textureSize >> (level - 1);
+            const size = this.textureSize >> level;
+            this.gl.viewport(0, 0, size, size);
+            shader.updateUniform("u_sourceLevel", level - 1);
+            shader.updateUniform("u_sourceSize", sourceSize);
+            for (let face = 0; face < 6; face++) {
+                this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, this.framebuffer);
+                this.gl.framebufferTexture2D(
+                    this.gl.FRAMEBUFFER,
+                    this.gl.COLOR_ATTACHMENT0,
+                    this.gl.TEXTURE_CUBE_MAP_POSITIVE_X + face,
+                    cubemap,
+                    level
+                );
+                shader.updateUniform("u_currentFace", face);
+                this.gl.drawArrays(this.gl.TRIANGLES, 0, 3);
+            }
+        }
     }
 
     applyFilter(
