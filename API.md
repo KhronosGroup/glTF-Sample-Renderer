@@ -1867,6 +1867,7 @@ Controller for managing the physics simulation of a glTF scene.
     * [.getEngineVersion()](#PhysicsController+getEngineVersion) ⇒ <code>string</code> \| <code>undefined</code>
     * [.loadScene(state, sceneIndex)](#PhysicsController+loadScene)
     * [.resetScene(gltf)](#PhysicsController+resetScene)
+    * [.setPhysicsEnabled(state, enabled)](#PhysicsController+setPhysicsEnabled)
     * [.resumeSimulation()](#PhysicsController+resumeSimulation)
     * [.pauseSimulation()](#PhysicsController+pauseSimulation)
     * [.simulateStep(state, deltaTime)](#PhysicsController+simulateStep)
@@ -1919,6 +1920,22 @@ Resets the current physics state.
 | Param | Type |
 | --- | --- |
 | gltf | <code>glTF</code> | 
+
+<a name="PhysicsController+setPhysicsEnabled"></a>
+
+### physicsController.setPhysicsEnabled(state, enabled)
+Enables or disables physics as a whole.
+
+Disabling pauses the simulation, tears it down and snaps any simulated
+nodes back to their authored transforms. Enabling rebuilds the simulation
+for the current scene.
+
+**Kind**: instance method of [<code>PhysicsController</code>](#PhysicsController)  
+
+| Param | Type |
+| --- | --- |
+| state | [<code>GltfState</code>](#GltfState) | 
+| enabled | <code>boolean</code> | 
 
 <a name="PhysicsController+resumeSimulation"></a>
 
