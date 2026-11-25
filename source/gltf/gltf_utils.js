@@ -1,8 +1,22 @@
-import { vec3 } from "gl-matrix";
+import { vec3, mat4 } from "gl-matrix";
 import { jsToGl } from "./utils.js";
 import { gltfAccessor } from "./accessor.js";
 import { GltfObject } from "./gltf_object.js";
 import { boundsCorners, shapeBounds, transformedBounds } from "../Renderer/debug_geometry.js";
+
+// The world transforms a node's mesh is drawn at: the node transform itself, or
+// one per instance when EXT_mesh_gpu_instancing supplies instance transforms.
+function nodeTransforms(node) {
+    const base = node.getRenderedWorldTransform();
+    if (node.instanceMatrices === undefined || node.instanceMatrices.length === 0) {
+        return [base];
+    }
+    return node.instanceMatrices.map((instanceMatrix) => {
+        const transform = mat4.create();
+        mat4.multiply(transform, base, instanceMatrix);
+        return transform;
+    });
+}
 
 function getSceneExtents(gltf, sceneIndex, outMin, outMax) {
     for (const i of [0, 1, 2]) {
@@ -52,6 +66,10 @@ function getSceneExtents(gltf, sceneIndex, outMin, outMax) {
             continue;
         }
 
+        // An instanced node draws its mesh once per instance transform, so its
+        // extents must cover every instance rather than just the base transform.
+        const transforms = nodeTransforms(node);
+
         for (const primitive of mesh.primitives) {
             const attribute = primitive.glAttributes.find((a) => a.attribute == "POSITION");
             if (attribute === undefined) {
@@ -59,13 +77,15 @@ function getSceneExtents(gltf, sceneIndex, outMin, outMax) {
             }
 
             const accessor = owner.accessors[attribute.accessor];
-            const assetMin = vec3.create();
-            const assetMax = vec3.create();
-            getExtentsFromAccessor(accessor, node.getRenderedWorldTransform(), assetMin, assetMax);
+            for (const transform of transforms) {
+                const assetMin = vec3.create();
+                const assetMax = vec3.create();
+                getExtentsFromAccessor(accessor, transform, assetMin, assetMax);
 
-            for (const i of [0, 1, 2]) {
-                outMin[i] = Math.min(outMin[i], assetMin[i]);
-                outMax[i] = Math.max(outMax[i], assetMax[i]);
+                for (const i of [0, 1, 2]) {
+                    outMin[i] = Math.min(outMin[i], assetMin[i]);
+                    outMax[i] = Math.max(outMax[i], assetMax[i]);
+                }
             }
 
             // Also take morph target POSITION deltas into account. Assets may
@@ -81,18 +101,15 @@ function getSceneExtents(gltf, sceneIndex, outMin, outMax) {
                     if (morphAccessor.min === undefined || morphAccessor.max === undefined) {
                         continue;
                     }
-                    const morphMin = vec3.create();
-                    const morphMax = vec3.create();
-                    getExtentsFromAccessor(
-                        morphAccessor,
-                        node.getRenderedWorldTransform(),
-                        morphMin,
-                        morphMax
-                    );
+                    for (const transform of transforms) {
+                        const morphMin = vec3.create();
+                        const morphMax = vec3.create();
+                        getExtentsFromAccessor(morphAccessor, transform, morphMin, morphMax);
 
-                    for (const i of [0, 1, 2]) {
-                        outMin[i] = Math.min(outMin[i], morphMin[i]);
-                        outMax[i] = Math.max(outMax[i], morphMax[i]);
+                        for (const i of [0, 1, 2]) {
+                            outMin[i] = Math.min(outMin[i], morphMin[i]);
+                            outMax[i] = Math.max(outMax[i], morphMax[i]);
+                        }
                     }
                 }
             }
@@ -333,7 +350,12 @@ function recurseAllAnimatedProperties(gltfObject, callable, currentPath = "", vi
     // Recurse into all GltfObject
     for (const key in gltfObject) {
         if (gltfObject[key] instanceof GltfObject) {
-            recurseAllAnimatedProperties(gltfObject[key], callable, currentPath + "/" + key, visited);
+            recurseAllAnimatedProperties(
+                gltfObject[key],
+                callable,
+                currentPath + "/" + key,
+                visited
+            );
         } else if (Array.isArray(gltfObject[key])) {
             if (gltfObject[key].length === 0 || !(gltfObject[key][0] instanceof GltfObject)) {
                 continue;
