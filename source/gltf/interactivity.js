@@ -166,6 +166,7 @@ class GraphController {
             this.subControllers.push(createSubController(state, document, name));
         }
 
+        this.customEventCounts.clear();
         this.registerCustomEventListeners();
     }
 
@@ -175,13 +176,13 @@ class GraphController {
      * @return {Array} An array of custom events defined in the graph.
      */
     loadGraph(graphIndex) {
-        this.decorator.resetGraph();
-        try {
-            this.customEvents = this.decorator.loadGraph(graphIndex);
-            this.graphIndex = graphIndex;
-        } catch (error) {
-            console.error("Error loading graph:", error);
-        }
+        this.customEvents = this.reloadDecorator(
+            this.decorator,
+            this.state?.gltf,
+            graphIndex,
+            true
+        );
+        this.graphIndex = graphIndex;
         return this.customEvents;
     }
 
@@ -241,8 +242,7 @@ class GraphController {
             this.loadGraph(this.graphIndex);
         }
         for (const sub of this.subControllers) {
-            sub.decorator.resetGraph();
-            sub.decorator.loadGraph(sub.graphIndex);
+            this.reloadDecorator(sub.decorator, sub.document, sub.graphIndex, false);
         }
         this.customEventCounts.clear();
         this.onCustomEventsChanged?.();
@@ -296,29 +296,50 @@ class GraphController {
         this.onCustomEventsChanged?.();
     }
 
-    // Listens for every custom event declared by the root graph and by each
-    // instantiated external asset, so a throw can be counted no matter which
-    // graph sent it (or whether the user dispatched it manually).
-    registerCustomEventListeners() {
-        this.customEventCounts.clear();
-        const listen = (decorator, events) => {
-            for (const event of events ?? []) {
-                if (event.id === undefined) {
-                    continue;
-                }
-                const id = event.id;
-                decorator.addCustomEventListener(id, () => this.bumpCustomEvent(id));
+    // Registers a throw counter for every custom event declared by `graph`.
+    registerCountingListeners(decorator, graph) {
+        for (const event of graph?.events ?? []) {
+            if (event.id === undefined) {
+                continue;
             }
-        };
+            const id = event.id;
+            decorator.addCustomEventListener(id, () => this.bumpCustomEvent(id));
+        }
+    }
+
+    // Registers counters for the root graph and every external asset's graph.
+    registerCustomEventListeners() {
         const rootGraph =
             this.state?.gltf?.extensions?.KHR_interactivity?.graphs?.[
                 this.state?.gltf?.extensions?.KHR_interactivity?.graph ?? 0
             ];
-        listen(this.decorator, rootGraph?.events);
+        this.registerCountingListeners(this.decorator, rootGraph);
         for (const sub of this.subControllers) {
             const graph = sub.document.extensions?.KHR_interactivity?.graphs?.[sub.graphIndex];
-            listen(sub.decorator, graph?.events);
+            this.registerCountingListeners(sub.decorator, graph);
         }
+    }
+
+    // Reloads one decorator's graph, clearing its event-bus listeners first. The
+    // engine keeps receive-node listeners from the previous graph, so without the
+    // clear they accumulate and each receive fires once per historical load.
+    reloadDecorator(decorator, document, graphIndex, restoreSubscriptions) {
+        decorator.resetGraph();
+        decorator.clearCustomEventListeners();
+        if (restoreSubscriptions) {
+            for (const [eventName, callback] of this.eventSubscriptions) {
+                decorator.addCustomEventListener(eventName, callback);
+            }
+        }
+        let events = [];
+        try {
+            events = decorator.loadGraph(graphIndex);
+        } catch (error) {
+            console.error("Error loading graph:", error);
+        }
+        const graph = document?.extensions?.KHR_interactivity?.graphs?.[graphIndex];
+        this.registerCountingListeners(decorator, graph);
+        return events;
     }
 
     /**
