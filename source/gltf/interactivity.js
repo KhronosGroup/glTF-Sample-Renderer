@@ -147,6 +147,7 @@ class GraphController {
         this.state = state;
         this.playing = false;
         this.graphIndex = undefined;
+        this.customEvents = [];
         this.eventBus = new interactivity.DOMEventBus();
         this.engine = new interactivity.BasicBehaveEngine(this.fps, this.eventBus);
         this.decorator = new SampleViewerDecorator(this.engine, this.debug);
@@ -344,6 +345,20 @@ class GraphController {
             push(sub.name, sub.events);
         }
         return groups;
+    }
+
+    /**
+     * True when a node drives an interactivity select listener (`event/onSelect`).
+     * The viewer uses this to show a pointer cursor and to skip the
+     * focus-on-double-click for interactive nodes.
+     * @param {object|undefined} node
+     */
+    hasSelectListener(node) {
+        if (node === undefined) {
+            return false;
+        }
+        const decorator = this.decoratorFor(node.ownerDocument);
+        return decorator?.behaveEngine.selectableNodesIndices.has(node.gltfObjectIndex) ?? false;
     }
 
     /**
