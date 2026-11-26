@@ -3,7 +3,6 @@ import * as interactivity from "@khronosgroup/gltf-interactivity-engine";
 import { mat4 } from "gl-matrix";
 import { recurseAllAnimatedProperties } from "./gltf_utils";
 import { gltfNode } from "./node.js";
-import { instantiatedDocuments } from "./clone_document.js";
 
 class gltfGraph extends GltfObject {
     static animatedProperties = [];
@@ -42,6 +41,11 @@ class GraphController {
         // Each runs strictly locally: its own engine, event bus and document, with no
         // shared variables or cross-graph events.
         this.subControllers = [];
+        // How many times each custom event id has been dispatched (by a graph or by
+        // the user). The viewer reads these to render per-event counters.
+        this.customEventCounts = new Map();
+        // Set by the viewer; called whenever a counter changes so it can refresh.
+        this.onCustomEventsChanged = undefined;
     }
 
     // The decorator that owns the given document, or undefined when no graph runs there.
@@ -131,7 +135,10 @@ class GraphController {
      * @param {GltfState} state - The state of the application.
      */
     initializeGraphs(state) {
+        // Drop the previous decorator's DOM listeners before replacing it, so
+        // custom-event listeners do not accumulate across asset loads.
         this.decorator.pauseEventQueue();
+        this.decorator.clearCustomEventListeners();
         this.engine.clearEventList();
         this.engine.clearPointerInterpolation();
         this.engine.clearVariableInterpolation();
@@ -151,12 +158,14 @@ class GraphController {
         // Spin up a strictly-local decorator for every instantiated external asset that
         // declares its own interactivity graphs.
         this.subControllers = [];
-        for (const document of instantiatedDocuments(state.gltf)) {
+        for (const { document, name } of instantiatedGraphDocuments(state.gltf)) {
             if (document.extensions?.KHR_interactivity?.graphs === undefined) {
                 continue;
             }
-            this.subControllers.push(createSubController(state, document));
+            this.subControllers.push(createSubController(state, document, name));
         }
+
+        this.registerCustomEventListeners();
     }
 
     /**
@@ -221,7 +230,7 @@ class GraphController {
     }
 
     /**
-     * Resets the current graph.
+     * Resets the current graph and the custom-event throw counters.
      */
     resetGraph() {
         if (!this.hasGraphs()) {
@@ -234,6 +243,8 @@ class GraphController {
             sub.decorator.resetGraph();
             sub.decorator.loadGraph(sub.graphIndex);
         }
+        this.customEventCounts.clear();
+        this.onCustomEventsChanged?.();
     }
 
     simulateTick() {
@@ -256,6 +267,83 @@ class GraphController {
             const dataCopy = JSON.parse(JSON.stringify(data));
             this.decorator.dispatchCustomEvent(eventName, dataCopy);
         }
+    }
+
+    /**
+     * Dispatches a custom event to one asset's graph. `asset` is the external
+     * asset's name, or undefined/null for the root document. The event id must
+     * be one that graph declares.
+     * @param {string|undefined} asset
+     * @param {string} eventName
+     * @param {*} data
+     */
+    dispatchEventOn(asset, eventName, data) {
+        const dataCopy = JSON.parse(JSON.stringify(data ?? {}));
+        if (asset === undefined || asset === null) {
+            if (this.graphIndex !== undefined) {
+                this.decorator.dispatchCustomEvent(eventName, dataCopy);
+            }
+            return;
+        }
+        const sub = this.subControllers.find((controller) => controller.name === asset);
+        sub?.decorator.dispatchCustomEvent(eventName, dataCopy);
+    }
+
+    // Increments the throw counter for one custom event and notifies the viewer.
+    bumpCustomEvent(id) {
+        this.customEventCounts.set(id, (this.customEventCounts.get(id) ?? 0) + 1);
+        this.onCustomEventsChanged?.();
+    }
+
+    // Listens for every custom event declared by the root graph and by each
+    // instantiated external asset, so a throw can be counted no matter which
+    // graph sent it (or whether the user dispatched it manually).
+    registerCustomEventListeners() {
+        this.customEventCounts.clear();
+        const listen = (decorator, events) => {
+            for (const event of events ?? []) {
+                if (event.id === undefined) {
+                    continue;
+                }
+                const id = event.id;
+                decorator.addCustomEventListener(id, () => this.bumpCustomEvent(id));
+            }
+        };
+        const rootGraph =
+            this.state?.gltf?.extensions?.KHR_interactivity?.graphs?.[
+                this.state?.gltf?.extensions?.KHR_interactivity?.graph ?? 0
+            ];
+        listen(this.decorator, rootGraph?.events);
+        for (const sub of this.subControllers) {
+            const graph = sub.document.extensions?.KHR_interactivity?.graphs?.[sub.graphIndex];
+            listen(sub.decorator, graph?.events);
+        }
+    }
+
+    /**
+     * The custom events across every graph, grouped by the asset that declares
+     * them. The root document's group has `asset` undefined; external assets use
+     * their name. Each event carries its current throw count.
+     */
+    customEventGroups() {
+        const groups = [];
+        const push = (asset, events) => {
+            const list = (events ?? [])
+                .filter((event) => event.id !== undefined)
+                .map((event) => ({
+                    id: event.id,
+                    name: event.name ?? event.id,
+                    count: this.customEventCounts.get(event.id) ?? 0
+                }));
+            if (list.length > 0) {
+                groups.push({ asset, events: list });
+            }
+        };
+        push(undefined, this.customEvents);
+        for (const sub of this.subControllers) {
+            push(sub.name, sub.events);
+        }
+        return groups;
     }
 
     /**
@@ -1123,11 +1211,26 @@ class SampleViewerDecorator extends interactivity.ADecorator {
     }
 }
 
+// Yields `{ document, name }` for every instantiated external asset, depth first.
+// The name comes from the parent's `externalAssets` entry (or the instancing node).
+function* instantiatedGraphDocuments(gltf) {
+    for (const node of gltf.nodes) {
+        const instance = node.externalAssetInstance;
+        if (node.externalAsset === undefined || instance === undefined) {
+            continue;
+        }
+        const asset = gltf.externalAssets[node.externalAsset];
+        const name = asset?.name ?? node.name;
+        yield { document: instance, name };
+        yield* instantiatedGraphDocuments(instance);
+    }
+}
+
 // A decorator plus engine for one instantiated external asset, rooted at that document
 // so its JSON pointers and animated properties resolve strictly locally. Shares the
 // viewer's camera, animation timer and physics controller, but keeps its own engine,
 // event bus and document so there is no cross-graph event or variable sharing.
-function createSubController(state, document) {
+function createSubController(state, document, name) {
     const eventBus = new interactivity.DOMEventBus();
     const engine = new interactivity.BasicBehaveEngine(60, eventBus);
     const decorator = new SampleViewerDecorator(engine, false);
@@ -1140,8 +1243,8 @@ function createSubController(state, document) {
         physicsController: state.physicsController
     });
     const graphIndex = document.extensions.KHR_interactivity.graph ?? 0;
-    decorator.loadGraph(graphIndex);
-    return { decorator, engine, graphIndex, document };
+    const events = decorator.loadGraph(graphIndex);
+    return { decorator, engine, graphIndex, document, name, events };
 }
 
 export { gltfGraph, GraphController };
