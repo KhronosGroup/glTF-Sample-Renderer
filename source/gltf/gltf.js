@@ -406,8 +406,9 @@ class glTF extends GltfObject {
         };
         recurseAllAnimatedProperties(this, resetAnimatedProperty);
         if (sceneIndex >= 0) {
-            const scene = this.scenes[sceneIndex];
-            scene.applyTransformHierarchy(this);
+            // A document may declare no scenes (e.g. a behaviour-only asset), so
+            // the default scene index can point at nothing.
+            this.scenes[sceneIndex]?.applyTransformHierarchy(this);
         }
     }
 
