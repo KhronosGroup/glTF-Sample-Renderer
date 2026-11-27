@@ -3,6 +3,7 @@ import { gltfRenderer } from "../Renderer/renderer.js";
 import { GL } from "../Renderer/webgl.js";
 import { ResourceLoader } from "../ResourceLoader/resource_loader.js";
 import { instantiatedDocuments } from "../gltf/clone_document.js";
+import { gltfScene } from "../gltf/scene.js";
 
 /**
  * GltfView represents a view on a gltf, e.g. in a canvas
@@ -74,11 +75,9 @@ class GltfView {
             return;
         }
 
-        const scene = state.gltf.scenes[state.sceneIndex];
-
-        if (scene === undefined) {
-            return;
-        }
+        // A sceneless asset (e.g. a behaviour-only document) still gets an empty
+        // scene so the background is rendered instead of a black canvas.
+        const scene = state.gltf.scenes[state.sceneIndex] ?? new gltfScene();
 
         if (state.graphController?.playing) {
             state.graphController.simulateTick();
