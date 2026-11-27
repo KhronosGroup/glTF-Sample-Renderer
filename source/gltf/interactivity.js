@@ -355,7 +355,8 @@ class GraphController {
                 .map((event) => ({
                     id: event.id,
                     name: event.name ?? event.id,
-                    count: this.customEventCounts.get(event.id) ?? 0
+                    count: this.customEventCounts.get(event.id) ?? 0,
+                    values: event.values
                 }));
             if (list.length > 0) {
                 groups.push({ asset, events: list });
