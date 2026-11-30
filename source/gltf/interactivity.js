@@ -100,8 +100,18 @@ class GraphController {
     }
 
     receiveHover(pickingResult) {
+        if (!this.hasGraphs()) {
+            return;
+        }
         const node = pickingResult?.node;
-        if (!this.hasGraphs() || node === undefined) {
+        if (node === undefined) {
+            // Hovering nothing must still clear the previous hover so the hover-out
+            // event fires. Every decorator is notified; the one that owns the last
+            // hover clears it, the rest no-op on an unchanged undefined hover.
+            this.decorator.receiveHover(pickingResult);
+            for (const sub of this.subControllers) {
+                sub.decorator.receiveHover(pickingResult);
+            }
             return;
         }
         this.decoratorFor(node.ownerDocument)?.receiveHover(pickingResult);
@@ -381,6 +391,20 @@ class GraphController {
         }
         const decorator = this.decoratorFor(node.ownerDocument);
         return decorator?.behaveEngine.selectableNodesIndices.has(node.gltfObjectIndex) ?? false;
+    }
+
+    /**
+     * True when a node drives an interactivity hover listener (`event/onHoverIn`
+     * or `event/onHoverOut`). The viewer uses this to show a pointer cursor for
+     * hover-interactive nodes, alongside `hasSelectListener`.
+     * @param {object|undefined} node
+     */
+    hasHoverListener(node) {
+        if (node === undefined) {
+            return false;
+        }
+        const decorator = this.decoratorFor(node.ownerDocument);
+        return decorator?.behaveEngine.hoverableNodesIndices.has(node.gltfObjectIndex) ?? false;
     }
 
     /**
