@@ -394,20 +394,6 @@ class GraphController {
     }
 
     /**
-     * True when a node drives an interactivity hover listener (`event/onHoverIn`
-     * or `event/onHoverOut`). The viewer uses this to show a pointer cursor for
-     * hover-interactive nodes, alongside `hasSelectListener`.
-     * @param {object|undefined} node
-     */
-    hasHoverListener(node) {
-        if (node === undefined) {
-            return false;
-        }
-        const decorator = this.decoratorFor(node.ownerDocument);
-        return decorator?.behaveEngine.hoverableNodesIndices.has(node.gltfObjectIndex) ?? false;
-    }
-
-    /**
      * Adds a custom event listener to the decorator.
      * Khronos test assets use test/onStart, test/onFail and test/onSuccess.
      * @param {string} eventName
