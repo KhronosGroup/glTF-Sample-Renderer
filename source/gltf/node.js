@@ -30,6 +30,8 @@ class gltfNode extends GltfObject {
         this.externalAsset = undefined;
         /** Optional per-target rendering overrides; undefined entries retain the asset/animated weight. */
         this.morphWeightOverrides = undefined;
+        /** Scene-tab visibility override; undefined falls back to the animated `visible`. */
+        this.visibilityOverride = undefined;
 
         // non gltf
         this.worldTransform = mat4.create();

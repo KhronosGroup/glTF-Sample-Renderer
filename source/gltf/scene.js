@@ -107,7 +107,9 @@ class gltfScene extends GltfObject {
         }
 
         function visitNode(node, visible, selectable, hoverable) {
-            if (!enabledExtensions.KHR_node_visibility || (node.visible !== false && visible)) {
+            const nodeVisible =
+                node.visibilityOverride !== undefined ? node.visibilityOverride : node.visible;
+            if (!enabledExtensions.KHR_node_visibility || (nodeVisible !== false && visible)) {
                 nodes.push(node);
             } else {
                 visible = false;
