@@ -41,8 +41,9 @@ class GraphController {
         // Each runs strictly locally: its own engine, event bus and document, with no
         // shared variables or cross-graph events.
         this.subControllers = [];
-        // How many times each custom event id has been dispatched (by a graph or by
-        // the user). The viewer reads these to render per-event counters.
+        // How many times each graph's custom events have been dispatched (by a graph
+        // or by the user), keyed by `countKey`. The viewer reads these to render
+        // per-event counters.
         this.customEventCounts = new Map();
         // Set by the viewer; called whenever a counter changes so it can refresh.
         this.onCustomEventsChanged = undefined;
@@ -190,7 +191,8 @@ class GraphController {
             this.decorator,
             this.state?.gltf,
             graphIndex,
-            true
+            true,
+            undefined
         );
         this.graphIndex = graphIndex;
         return this.customEvents;
@@ -251,9 +253,9 @@ class GraphController {
         if (this.graphIndex !== undefined) {
             this.loadGraph(this.graphIndex);
         }
-        for (const sub of this.subControllers) {
-            this.reloadDecorator(sub.decorator, sub.document, sub.graphIndex, false);
-        }
+        this.subControllers.forEach((sub, source) => {
+            this.reloadDecorator(sub.decorator, sub.document, sub.graphIndex, false, source);
+        });
         this.customEventCounts.clear();
         this.onCustomEventsChanged?.();
     }
@@ -281,39 +283,42 @@ class GraphController {
     }
 
     /**
-     * Dispatches a custom event to one asset's graph. `asset` is the external
-     * asset's name, or undefined/null for the root document. The event id must
-     * be one that graph declares.
-     * @param {string|undefined} asset
+     * Dispatches a custom event to one graph. `source` is the `source` of the
+     * group that lists the event (see `customEventGroups`): undefined for the
+     * root document, otherwise an external asset instance. Assets are identified
+     * by position rather than name because names are optional and the same asset
+     * can be instantiated more than once. The event id must be one that graph
+     * declares.
+     * @param {number|undefined} source
      * @param {string} eventName
      * @param {*} data
      */
-    dispatchEventOn(asset, eventName, data) {
+    dispatchEventOn(source, eventName, data) {
         const dataCopy = JSON.parse(JSON.stringify(data ?? {}));
-        if (asset === undefined || asset === null) {
+        if (source === undefined || source === null) {
             if (this.graphIndex !== undefined) {
                 this.decorator.dispatchCustomEvent(eventName, dataCopy);
             }
             return;
         }
-        const sub = this.subControllers.find((controller) => controller.name === asset);
-        sub?.decorator.dispatchCustomEvent(eventName, dataCopy);
+        this.subControllers[source]?.decorator.dispatchCustomEvent(eventName, dataCopy);
     }
 
-    // Increments the throw counter for one custom event and notifies the viewer.
-    bumpCustomEvent(id) {
-        this.customEventCounts.set(id, (this.customEventCounts.get(id) ?? 0) + 1);
+    // Increments the throw counter for one graph's custom event and notifies the viewer.
+    bumpCustomEvent(source, id) {
+        const key = countKey(source, id);
+        this.customEventCounts.set(key, (this.customEventCounts.get(key) ?? 0) + 1);
         this.onCustomEventsChanged?.();
     }
 
     // Registers a throw counter for every custom event declared by `graph`.
-    registerCountingListeners(decorator, graph) {
+    registerCountingListeners(decorator, graph, source) {
         for (const event of graph?.events ?? []) {
             if (event.id === undefined) {
                 continue;
             }
             const id = event.id;
-            decorator.addCustomEventListener(id, () => this.bumpCustomEvent(id));
+            decorator.addCustomEventListener(id, () => this.bumpCustomEvent(source, id));
         }
     }
 
@@ -323,17 +328,17 @@ class GraphController {
             this.state?.gltf?.extensions?.KHR_interactivity?.graphs?.[
                 this.state?.gltf?.extensions?.KHR_interactivity?.graph ?? 0
             ];
-        this.registerCountingListeners(this.decorator, rootGraph);
-        for (const sub of this.subControllers) {
+        this.registerCountingListeners(this.decorator, rootGraph, undefined);
+        this.subControllers.forEach((sub, source) => {
             const graph = sub.document.extensions?.KHR_interactivity?.graphs?.[sub.graphIndex];
-            this.registerCountingListeners(sub.decorator, graph);
-        }
+            this.registerCountingListeners(sub.decorator, graph, source);
+        });
     }
 
     // Reloads one decorator's graph, clearing its event-bus listeners first. The
     // engine keeps receive-node listeners from the previous graph, so without the
     // clear they accumulate and each receive fires once per historical load.
-    reloadDecorator(decorator, document, graphIndex, restoreSubscriptions) {
+    reloadDecorator(decorator, document, graphIndex, restoreSubscriptions, source) {
         decorator.resetGraph();
         decorator.clearCustomEventListeners();
         if (restoreSubscriptions) {
@@ -348,34 +353,36 @@ class GraphController {
             console.error("Error loading graph:", error);
         }
         const graph = document?.extensions?.KHR_interactivity?.graphs?.[graphIndex];
-        this.registerCountingListeners(decorator, graph);
+        this.registerCountingListeners(decorator, graph, source);
         return events;
     }
 
     /**
-     * The custom events across every graph, grouped by the asset that declares
-     * them. The root document's group has `asset` undefined; external assets use
-     * their name. Each event carries its current throw count.
+     * The custom events across every graph, grouped by the graph that declares
+     * them. `source` identifies the group (pass it to `dispatchEventOn`): it is
+     * undefined for the root document and a number for each external asset
+     * instance. `asset` is the instance's display name, undefined for the root
+     * document; it is not unique. Each event carries its current throw count.
      */
     customEventGroups() {
         const groups = [];
-        const push = (asset, events) => {
+        const push = (source, asset, events) => {
             const list = (events ?? [])
                 .filter((event) => event.id !== undefined)
                 .map((event) => ({
                     id: event.id,
                     name: event.name ?? event.id,
-                    count: this.customEventCounts.get(event.id) ?? 0,
+                    count: this.customEventCounts.get(countKey(source, event.id)) ?? 0,
                     values: event.values
                 }));
             if (list.length > 0) {
-                groups.push({ asset, events: list });
+                groups.push({ source, asset, events: list });
             }
         };
-        push(undefined, this.customEvents);
-        for (const sub of this.subControllers) {
-            push(sub.name, sub.events);
-        }
+        push(undefined, undefined, this.customEvents);
+        this.subControllers.forEach((sub, source) => {
+            push(source, sub.name, sub.events);
+        });
         return groups;
     }
 
@@ -1277,6 +1284,12 @@ function* instantiatedGraphDocuments(gltf) {
 // so its JSON pointers and animated properties resolve strictly locally. Shares the
 // viewer's camera, animation timer and physics controller, but keeps its own engine,
 // event bus and document so there is no cross-graph event or variable sharing.
+// Throw counters are per graph: the same event id can be declared by the root
+// document and by any number of external asset instances.
+function countKey(source, id) {
+    return `${source ?? "root"}:${id}`;
+}
+
 function createSubController(state, document, name) {
     const eventBus = new interactivity.DOMEventBus();
     const engine = new interactivity.BasicBehaveEngine(60, eventBus);

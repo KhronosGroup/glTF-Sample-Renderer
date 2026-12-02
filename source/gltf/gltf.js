@@ -424,7 +424,15 @@ class glTF extends GltfObject {
     }
 }
 
+// Variants are selected by name, so every variant needs one and no two may share
+// it. Nameless variants are named after their index; the uniqueness pass below
+// still resolves any clash that creates with a declared name.
 function enforceVariantsUniqueness(variants) {
+    for (let i = 0; i < variants.length; i++) {
+        if (variants[i].name === undefined) {
+            variants[i].name = `Variant ${i}`;
+        }
+    }
     for (let i = 0; i < variants.length; i++) {
         const name = variants[i].name;
         for (let j = i + 1; j < variants.length; j++) {
