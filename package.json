@@ -53,7 +53,7 @@
         "pixelmatch": "^8.0.0",
         "prettier": "^3.10.1",
         "rolldown": "^1.4.0",
-        "vitest": "^4.1.11"
+        "vitest": "^5.1.2"
     },
     "overrides": {
         "minimatch": "^11.0.1",
