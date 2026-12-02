@@ -48,7 +48,7 @@ class ResourceLoader {
      * @returns {Promise} a promise that fulfills when the gltf file was loaded
      */
     async loadGltf(gltfFile, externalFiles, allowResourceAbsolutePath = true) {
-        let isGlb = undefined;
+        let isGlb;
         let appendix = undefined;
         let json = undefined;
         let data = undefined;

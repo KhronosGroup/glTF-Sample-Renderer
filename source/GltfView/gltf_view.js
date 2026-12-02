@@ -156,12 +156,10 @@ class GltfView {
         );
         const faceCount = activePrimitives
             .map(({ gltf, primitive }) => {
-                let vertexCount = 0;
-                if (primitive.indices !== undefined) {
-                    vertexCount = gltf.accessors[primitive.indices].count;
-                } else {
-                    vertexCount = gltf.accessors[primitive.attributes["POSITION"]].count;
-                }
+                const vertexCount =
+                    primitive.indices !== undefined
+                        ? gltf.accessors[primitive.indices].count
+                        : gltf.accessors[primitive.attributes["POSITION"]].count;
                 if (vertexCount === 0) {
                     return 0;
                 }

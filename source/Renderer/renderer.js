@@ -1974,7 +1974,7 @@ class gltfRenderer {
         this.webGl.setTexture(location, gltf, primitive.opacityTextureInfo, textureIndex++);
 
         location = this.shader.getUniformLocation(primitive.shArray.samplerName);
-        this.webGl.setTexture(location, gltf, primitive.shArray, textureIndex++);
+        this.webGl.setTexture(location, gltf, primitive.shArray, textureIndex);
 
         this.webGl.context.bindBuffer(this.webGl.context.ARRAY_BUFFER, this.splatVBO);
         location = this.shader.getAttributeLocation("a_position");
@@ -3216,7 +3216,7 @@ class gltfRenderer {
 
         // Every texture coordinate slot shares one define and picks its set through a
         // uniform, so adding slots does not multiply shader permutations.
-        fragDefines.push("DEBUG_UV " + mappingCount++);
+        fragDefines.push("DEBUG_UV " + mappingCount);
         this.debugUVSetIndex = GltfState.textureCoordinateDebugSetIndex(
             state.renderingParameters.debugOutput
         );

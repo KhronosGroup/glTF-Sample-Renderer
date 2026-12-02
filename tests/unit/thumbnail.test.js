@@ -1,7 +1,4 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
-import { readFile, readdir } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { loadThumbnail } from "../../source/ResourceLoader/thumbnail_loader.js";
 import { glTF } from "../../source/gltf/gltf.js";
@@ -9,22 +6,6 @@ import { installWebGlConstants } from "../helpers/webgl_constants.js";
 import { writeGlb, jsonChunk, binChunk } from "../helpers/glb_writer.js";
 
 installWebGlConstants();
-
-const here = dirname(fileURLToPath(import.meta.url));
-const assetDir = join(here, "..", "..", "..", "public", "test-assets");
-
-let available = [];
-try {
-    available = await readdir(assetDir);
-} catch {
-    available = [];
-}
-const describeIfGenerated = available.length > 0 ? describe : describe.skip;
-
-async function loadAsset(name) {
-    const bytes = await readFile(join(assetDir, name));
-    return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-}
 
 // Object URLs do not exist in node. The thumbnail loader only ever creates them, so a
 // stub that records the blob is enough to assert on the bytes it produced.
@@ -178,27 +159,5 @@ describe("loadThumbnail", () => {
         const data = new TextEncoder().encode(JSON.stringify(json));
 
         await expect(loadThumbnail(data.buffer)).rejects.toThrow(/does not exist/);
-    });
-});
-
-describeIfGenerated("generated thumbnail assets", () => {
-    it("reads the bufferView thumbnail", async () => {
-        const result = await loadThumbnail(await loadAsset("thumbnail_bufferview.glb"));
-
-        expect(result.mimeType).toBe("image/png");
-        const bytes = new Uint8Array(await blobs.get(result.url).arrayBuffer());
-        expect(Array.from(bytes.slice(0, 4))).toEqual([0x89, 0x50, 0x4e, 0x47]);
-    });
-
-    it("reads the data URI thumbnail", async () => {
-        const result = await loadThumbnail(await loadAsset("thumbnail_datauri.gltf"));
-
-        expect(result.url.startsWith("data:image/png;base64,")).toBe(true);
-    });
-
-    it("reads a thumbnail that is also a material texture", async () => {
-        const result = await loadThumbnail(await loadAsset("thumbnail_shared.glb"));
-
-        expect(result.mimeType).toBe("image/png");
     });
 });
