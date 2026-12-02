@@ -145,7 +145,6 @@ class gltfImage extends GltfObject {
         return true;
     }
 
-
     async setImageFromBufferView(gltf) {
         const view = gltf.bufferViews[this.bufferView];
         if (view === undefined) {

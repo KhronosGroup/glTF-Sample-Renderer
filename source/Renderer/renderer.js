@@ -2690,12 +2690,7 @@ class gltfRenderer {
             const location = this.shader.getUniformLocation(
                 primitive.morphTargetTextureInfo.samplerName
             );
-            this.webGl.setTexture(
-                location,
-                gltf,
-                primitive.morphTargetTextureInfo,
-                textureIndex
-            ); // binds texture and sampler
+            this.webGl.setTexture(location, gltf, primitive.morphTargetTextureInfo, textureIndex); // binds texture and sampler
             textureIndex++;
         }
 
@@ -2905,7 +2900,10 @@ class gltfRenderer {
                     if (parent !== undefined && joints.has(parent)) {
                         const from = vec3.create();
                         const to = vec3.create();
-                        mat4.getTranslation(from, document.nodes[parent].getRenderedWorldTransform());
+                        mat4.getTranslation(
+                            from,
+                            document.nodes[parent].getRenderedWorldTransform()
+                        );
                         mat4.getTranslation(to, transform);
                         connections.push(from[0], from[1], from[2], to[0], to[1], to[2]);
                     }
