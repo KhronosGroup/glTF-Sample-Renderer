@@ -2129,7 +2129,8 @@ class gltfRenderer {
         const gltf = node?.ownerDocument ?? state.gltf;
 
         let material;
-        if(primitive.mappings !== undefined && state.variant != "default" && gltf.extensions?.KHR_materials_variants.variants !== undefined)
+        // An unset variant matches no name, so the primitive keeps its base material.
+        if(primitive.mappings !== undefined && gltf.extensions?.KHR_materials_variants.variants !== undefined)
         {
             const names = gltf.extensions.KHR_materials_variants.variants.map(obj => obj.name);
             const idx = names.indexOf(state.variant);

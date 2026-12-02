@@ -30,6 +30,10 @@ describe("material variant names", () => {
         ]);
     });
 
+    it("treats an empty name as missing", () => {
+        expect(variantNames([{ name: "" }, { name: "Blue" }])).toEqual(["Variant 0", "Blue"]);
+    });
+
     it("makes repeated names unique", () => {
         const names = variantNames([{ name: "Red" }, { name: "Red" }, { name: "Red" }]);
         expect(new Set(names).size).toBe(3);

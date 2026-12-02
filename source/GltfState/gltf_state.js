@@ -35,7 +35,7 @@ class GltfState {
         this.animationIndices = [];
         /** animation timer allows to control the animation time */
         this.animationTimer = new AnimationTimer();
-        /** KHR_materials_variants */
+        /** KHR_materials_variants: the name of the active variant, or undefined for none */
         this.variant = undefined;
 
         /** the graph controller allows selecting and playing graphs from KHR_interactivity */

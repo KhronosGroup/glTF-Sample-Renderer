@@ -429,7 +429,8 @@ class glTF extends GltfObject {
 // still resolves any clash that creates with a declared name.
 function enforceVariantsUniqueness(variants) {
     for (let i = 0; i < variants.length; i++) {
-        if (variants[i].name === undefined) {
+        const name = variants[i].name;
+        if (typeof name !== "string" || name === "") {
             variants[i].name = `Variant ${i}`;
         }
     }
