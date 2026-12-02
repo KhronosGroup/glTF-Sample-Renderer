@@ -88,6 +88,8 @@ class GltfView {
             state.physicsController.simulateStep(state, (currentFrameTime - lastFrameTime) / 1000);
         }
 
+        state.beforeDrawCallback?.(state);
+
         this.renderer.drawScene(state, scene);
 
         // We do not want to reset the dirty flags when the physics simulation is paused, since changes from interactivity would not be applied after resuming the simulation.

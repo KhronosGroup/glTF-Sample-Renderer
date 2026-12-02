@@ -129,6 +129,7 @@ GltfState containing a state for visualization in GltfView
         * [.graphController](#GltfState+graphController)
         * [.selectionCallback](#GltfState+selectionCallback)
         * [.hoverCallback](#GltfState+hoverCallback)
+        * [.beforeDrawCallback](#GltfState+beforeDrawCallback)
         * [.triggerSelection](#GltfState+triggerSelection)
         * [.enableHover](#GltfState+enableHover)
         * [.needsRedraw](#GltfState+needsRedraw)
@@ -319,7 +320,7 @@ animation timer allows to control the animation time
 <a name="GltfState+variant"></a>
 
 ### gltfState.variant
-KHR_materials_variants
+KHR_materials_variants: the name of the active variant, or undefined for none
 
 **Kind**: instance property of [<code>GltfState</code>](#GltfState)  
 <a name="GltfState+graphController"></a>
@@ -342,6 +343,15 @@ controller }) => {}
 
 ### gltfState.hoverCallback
 callback for hovering: (hoverInfo : { node, controller }) => {}
+
+**Kind**: instance property of [<code>GltfState</code>](#GltfState)  
+<a name="GltfState+beforeDrawCallback"></a>
+
+### gltfState.beforeDrawCallback
+callback run each frame once animations, interactivity and physics have
+updated the scene, right before it is drawn: (state) => {}. Node world
+transforms are current here, so e.g. a camera can be moved with a node
+without trailing it by a frame.
 
 **Kind**: instance property of [<code>GltfState</code>](#GltfState)  
 <a name="GltfState+triggerSelection"></a>
@@ -1773,6 +1783,9 @@ A controller for managing KHR_interactivity graphs in a glTF scene.
     * [.resumeGraph()](#GraphController+resumeGraph)
     * [.resetGraph()](#GraphController+resetGraph)
     * [.dispatchEvent(eventName, data)](#GraphController+dispatchEvent)
+    * [.dispatchEventOn(source, eventName, data)](#GraphController+dispatchEventOn)
+    * [.customEventGroups()](#GraphController+customEventGroups)
+    * [.hasSelectListener(node)](#GraphController+hasSelectListener)
     * [.addCustomEventListener(eventName, callback)](#GraphController+addCustomEventListener)
     * [.clearCustomEventListeners()](#GraphController+clearCustomEventListeners)
 
@@ -1821,7 +1834,7 @@ Resumes the currently paused graph.
 <a name="GraphController+resetGraph"></a>
 
 ### graphController.resetGraph()
-Resets the current graph.
+Resets the current graph and the custom-event throw counters.
 
 **Kind**: instance method of [<code>GraphController</code>](#GraphController)  
 <a name="GraphController+dispatchEvent"></a>
@@ -1835,6 +1848,47 @@ Dispatches an event to the behavior engine.
 | --- | --- |
 | eventName | <code>string</code> | 
 | data | <code>\*</code> | 
+
+<a name="GraphController+dispatchEventOn"></a>
+
+### graphController.dispatchEventOn(source, eventName, data)
+Dispatches a custom event to one graph. `source` is the `source` of the
+group that lists the event (see `customEventGroups`): undefined for the
+root document, otherwise an external asset instance. Assets are identified
+by position rather than name because names are optional and the same asset
+can be instantiated more than once. The event id must be one that graph
+declares.
+
+**Kind**: instance method of [<code>GraphController</code>](#GraphController)  
+
+| Param | Type |
+| --- | --- |
+| source | <code>number</code> \| <code>undefined</code> | 
+| eventName | <code>string</code> | 
+| data | <code>\*</code> | 
+
+<a name="GraphController+customEventGroups"></a>
+
+### graphController.customEventGroups()
+The custom events across every graph, grouped by the graph that declares
+them. `source` identifies the group (pass it to `dispatchEventOn`): it is
+undefined for the root document and a number for each external asset
+instance. `asset` is the instance's display name, undefined for the root
+document; it is not unique. Each event carries its current throw count.
+
+**Kind**: instance method of [<code>GraphController</code>](#GraphController)  
+<a name="GraphController+hasSelectListener"></a>
+
+### graphController.hasSelectListener(node)
+True when a node drives an interactivity select listener (`event/onSelect`).
+The viewer uses this to show a pointer cursor and to skip the
+focus-on-double-click for interactive nodes.
+
+**Kind**: instance method of [<code>GraphController</code>](#GraphController)  
+
+| Param | Type |
+| --- | --- |
+| node | <code>object</code> \| <code>undefined</code> | 
 
 <a name="GraphController+addCustomEventListener"></a>
 

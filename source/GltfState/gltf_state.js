@@ -51,6 +51,12 @@ class GltfState {
         /** callback for hovering: (hoverInfo : { node, controller }) => {} */
         this.hoverCallback = undefined;
 
+        /** callback run each frame once animations, interactivity and physics have
+         * updated the scene, right before it is drawn: (state) => {}. Node world
+         * transforms are current here, so e.g. a camera can be moved with a node
+         * without trailing it by a frame. */
+        this.beforeDrawCallback = undefined;
+
         /** If the renderer should compute selection information in the next frame. Is automatically reset after the frame is rendered */
         this.triggerSelection = false;
         /** If the renderer should compute hover information in the next frame. */
