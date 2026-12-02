@@ -139,6 +139,31 @@ layout(location = 0) out vec4 g_finalColor;
 layout(location = 1) out uint toneMapFlag;
 
 
+#if DEBUG != DEBUG_NONE
+// Shown by a debug view the material has no data for.
+vec3 debugCheckerboard()
+{
+    float frequency = 0.02;
+    float gray = 0.9;
+
+    vec2 v1 = step(0.5, fract(frequency * gl_FragCoord.xy));
+    vec2 v2 = step(0.5, vec2(1.0) - fract(frequency * gl_FragCoord.xy));
+    return vec3(gray + v1.x * v1.y + v2.x * v2.y);
+}
+
+// Colors each node by its picking color (the ID written by the picking pass).
+vec3 debugPickingColor()
+{
+    uint nodeId = u_PickingColor;
+    return vec3(
+        float((nodeId * 53u) & 255u),
+        float((nodeId * 97u) & 255u),
+        float((nodeId * 193u) & 255u)
+    ) / 255.0;
+}
+#endif
+
+
 void main()
 {
     vec4 baseColor = getBaseColor();
@@ -147,6 +172,7 @@ void main()
     baseColor.a = 1.0;
 #endif
 #ifdef MATERIAL_UNLIT
+#if DEBUG == DEBUG_NONE
 #if ALPHAMODE == ALPHAMODE_MASK
     if (baseColor.a < u_AlphaCutoff)
     {
@@ -161,6 +187,43 @@ void main()
 #else
     g_finalColor = baseColor;
     toneMapFlag = 1u;
+#endif
+#else
+    // An unlit material only defines a base color and alpha, so the other
+    // material views show the missing-data checkerboard. Views of the mesh
+    // itself (texture coordinates, normals, tangents) and of the node still apply.
+    toneMapFlag = 0u;
+    g_finalColor = vec4(debugCheckerboard(), 1.0);
+#if DEBUG == DEBUG_BASE_COLOR
+    g_finalColor.rgb = linearTosRGB(baseColor.rgb);
+#endif
+#if DEBUG == DEBUG_ALPHA
+    g_finalColor.rgb = vec3(baseColor.a);
+#endif
+#if DEBUG == DEBUG_UV
+    if (u_DebugUVSet >= 0)
+    {
+        g_finalColor.rgb = vec3(getTexCoord(u_DebugUVSet), 0.0);
+    }
+#endif
+#if DEBUG == DEBUG_PICKING_COLOR
+    g_finalColor.rgb = debugPickingColor();
+#endif
+#if DEBUG == DEBUG_NORMAL_GEOMETRY || DEBUG == DEBUG_TANGENT || DEBUG == DEBUG_TANGENT_W || DEBUG == DEBUG_BITANGENT
+    NormalInfo normalInfo = getNormalInfo(normalize(u_Camera - v_Position));
+#endif
+#if DEBUG == DEBUG_NORMAL_GEOMETRY
+    g_finalColor.rgb = (normalInfo.ng + 1.0) / 2.0;
+#endif
+#if DEBUG == DEBUG_TANGENT
+    g_finalColor.rgb = (normalInfo.t + 1.0) / 2.0;
+#endif
+#if DEBUG == DEBUG_TANGENT_W
+    g_finalColor.rgb = vec3((normalInfo.tangentWSign + 1.0) / 2.0);
+#endif
+#if DEBUG == DEBUG_BITANGENT
+    g_finalColor.rgb = (normalInfo.b + 1.0) / 2.0;
+#endif
 #endif
 // PBR Flow. This else goes all the way to the end of the file
 #else
@@ -662,15 +725,7 @@ void main()
 #else
     // In case of missing data for a debug view, render a checkerboard.
     toneMapFlag = 0u;
-    g_finalColor = vec4(1.0);
-    {
-        float frequency = 0.02;
-        float gray = 0.9;
-
-        vec2 v1 = step(0.5, fract(frequency * gl_FragCoord.xy));
-        vec2 v2 = step(0.5, vec2(1.0) - fract(frequency * gl_FragCoord.xy));
-        g_finalColor.rgb *= gray + v1.x * v1.y + v2.x * v2.y;
-    }
+    g_finalColor = vec4(debugCheckerboard(), 1.0);
 #endif
 
     // Debug views:
@@ -718,13 +773,7 @@ void main()
 #endif
 #endif
 #if DEBUG == DEBUG_PICKING_COLOR
-    // Color each node by its picking color (the ID written by the picking pass).
-    uint nodeId = u_PickingColor;
-    g_finalColor.rgb = vec3(
-        float((nodeId * 53u) & 255u),
-        float((nodeId * 97u) & 255u),
-        float((nodeId * 193u) & 255u)
-    ) / 255.0;
+    g_finalColor.rgb = debugPickingColor();
 #endif
 
 
