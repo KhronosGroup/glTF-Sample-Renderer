@@ -2203,13 +2203,14 @@ class gltfRenderer {
         }
         
         const vertexShader = renderpassConfiguration.picking ? "picking.vert" : "primitive.vert";
+        // Picking comes first: picking.vert only links with picking.frag, whatever the material.
         let fragmentShader = "pbr.frag";
-        if (material.type === "SG") {
+        if (renderpassConfiguration.picking) {
+            fragmentShader = "picking.frag";
+        } else if (material.type === "SG") {
             fragmentShader = "specular_glossiness.frag";
         } else if (renderpassConfiguration.scatter) {
             fragmentShader = "scatter.frag";
-        } else if (renderpassConfiguration.picking) {
-        	fragmentShader = "picking.frag";
         }
 
         const fragmentHash = this.shaderCache.selectShader(fragmentShader, fragDefines);
