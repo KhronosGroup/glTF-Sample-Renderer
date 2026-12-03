@@ -107,6 +107,10 @@ class gltfRenderer {
         this.initialized = false;
         this.samples = 4;
 
+        // Selection and hover picks being read back from the GPU (see startPixelRead).
+        this.pendingSelection = undefined;
+        this.pendingHover = undefined;
+
         // create render target for non transmission materials
         this.opaqueRenderTexture = 0;
         this.opaqueFramebuffer = 0;
@@ -1024,17 +1028,30 @@ class gltfRenderer {
         let pickingProjection = undefined;
         let pickingViewProjection = mat4.create();
 
+        // Picking results are read back asynchronously (see startPixelRead), so a
+        // pick drawn in an earlier frame may be ready now.
+        this.collectPicks(state);
+
         let pickingX = state.selectionPositions[0].x;
         let pickingY = state.selectionPositions[0].y;
+        // Kept apart from the hover pass, which may move it to another pixel.
+        let selectionProjection = undefined;
 
-        // Draw a 1x1 texture for picking
-        if (state.triggerSelection && pickingX !== undefined && pickingY !== undefined) {
+        // Draw a 1x1 texture for picking. While a pick is still being read back, a
+        // new click waits (triggerSelection stays set) rather than replacing it.
+        const drawSelection =
+            state.triggerSelection &&
+            this.pendingSelection === undefined &&
+            pickingX !== undefined &&
+            pickingY !== undefined;
+        if (drawSelection) {
             pickingProjection = currentCamera.getProjectionMatrixForPixel(
                 pickingX - aspectOffsetX,
                 this.currentHeight - pickingY - aspectOffsetY,
                 aspectWidth,
                 aspectHeight
             );
+            selectionProjection = pickingProjection;
             mat4.multiply(pickingViewProjection, pickingProjection, this.viewMatrix);
             this.webGl.context.bindFramebuffer(
                 this.webGl.context.FRAMEBUFFER,
@@ -1059,8 +1076,12 @@ class gltfRenderer {
         pickingY = state.hoverPositions[0].y;
 
         const needsHover = state.graphController.needsHover();
+        // One hover read at a time; until it is back, hover is not redrawn.
         const calcHoverInfo =
-            (state.enableHover || needsHover) && pickingX !== undefined && pickingY !== undefined;
+            (state.enableHover || needsHover) &&
+            this.pendingHover === undefined &&
+            pickingX !== undefined &&
+            pickingY !== undefined;
 
         // Draw a 1x1 texture for hover
         if (calcHoverInfo) {
@@ -1404,31 +1425,10 @@ class gltfRenderer {
         // Debug gizmos for lights and cameras (drawn on top of the scene).
         this.drawDebugGizmos(state);
 
-        // Handle selection
-        if (state.triggerSelection) {
-            this.webGl.context.bindFramebuffer(
-                this.webGl.context.FRAMEBUFFER,
-                this.pickingFramebuffer
-            );
-            this.webGl.context.viewport(0, 0, 1, 1);
+        // Start reading back the picks drawn above. readPixels into a buffer does
+        // not wait for the GPU; the values are collected in a later frame.
+        if (drawSelection) {
             state.triggerSelection = false;
-            this.webGl.context.readBuffer(this.webGl.context.COLOR_ATTACHMENT0);
-
-            // Read pixel under controller (e.g. mouse cursor), which contains the picking ID
-            const pixels = new Uint32Array(1);
-            this.webGl.context.readPixels(
-                0,
-                0,
-                1,
-                1,
-                this.webGl.context.RED_INTEGER,
-                this.webGl.context.UNSIGNED_INT,
-                pixels
-            );
-
-            // Compute ray origin in world space. This is the near plane position of the current pixel.
-            pickingX = state.selectionPositions[0].x;
-            pickingY = state.selectionPositions[0].y;
             const x = pickingX - aspectOffsetX;
             const y = this.currentHeight - pickingY - aspectOffsetY;
             const nearPlane = currentCamera.getNearPlaneForPixel(
@@ -1440,124 +1440,128 @@ class gltfRenderer {
             const zNear = currentCamera.perspective?.znear
                 ? currentCamera.perspective.znear
                 : currentCamera.orthographic.znear;
-            let rayOrigin = vec3.fromValues(nearPlane.left, nearPlane.bottom, -zNear);
+            // The ray origin is the near plane position of the picked pixel, in world space.
+            const rayOrigin = vec3.fromValues(nearPlane.left, nearPlane.bottom, -zNear);
             vec3.transformMat4(rayOrigin, rayOrigin, currentCamera.getTransformMatrix(state.gltf));
-
-            let pickingResult = {
-                node: undefined,
-                position: undefined,
-                rayOrigin: rayOrigin,
-                controller: 0
+            this.pendingSelection = {
+                // The picking ID, then the depth (WebGL cannot read a depth buffer).
+                read: this.startPixelRead(this.pickingFramebuffer, [
+                    this.webGl.context.COLOR_ATTACHMENT0,
+                    this.webGl.context.COLOR_ATTACHMENT1
+                ]),
+                rayOrigin,
+                inverseProjection: mat4.invert(mat4.create(), selectionProjection),
+                inverseView: mat4.invert(mat4.create(), this.viewMatrix)
             };
-
-            // Search for node with matching picking ID
-            let found = false;
-            for (const node of this.nodes) {
-                if (node.pickingColor === pixels[0]) {
-                    found = true;
-                    pickingResult.node = node;
-                    break;
-                }
-            }
-
-            // If a node was found, we need to calculate the ray intersection position
-            if (found) {
-                // WebGL does not allow reading from depth buffer
-                this.webGl.context.readBuffer(this.webGl.context.COLOR_ATTACHMENT1);
-                const position = new Uint32Array(1);
-                this.webGl.context.readPixels(
-                    0,
-                    0,
-                    1,
-                    1,
-                    this.webGl.context.RED_INTEGER,
-                    this.webGl.context.UNSIGNED_INT,
-                    position
-                );
-
-                // Transform uint to float [-1, 1] in clip space
-                const z = (position[0] / 4294967295) * 2.0 - 1.0;
-
-                // Get view space position
-                const clipSpacePosition = vec4.fromValues(0, 0, z, 1);
-                vec4.transformMat4(
-                    clipSpacePosition,
-                    clipSpacePosition,
-                    mat4.invert(mat4.create(), pickingProjection)
-                );
-
-                // Divide by w to get normalized device coordinates
-                vec4.divide(
-                    clipSpacePosition,
-                    clipSpacePosition,
-                    vec4.fromValues(
-                        clipSpacePosition[3],
-                        clipSpacePosition[3],
-                        clipSpacePosition[3],
-                        clipSpacePosition[3]
-                    )
-                );
-                const worldPos = vec4.transformMat4(
-                    vec4.create(),
-                    clipSpacePosition,
-                    mat4.invert(mat4.create(), this.viewMatrix)
-                );
-                pickingResult.position = vec3.fromValues(worldPos[0], worldPos[1], worldPos[2]);
-            }
-
-            // Send picking result to Interactivity engine
-            state.graphController.receiveSelection(pickingResult);
-
-            if (state.selectionCallback) {
-                state.selectionCallback(pickingResult);
-            }
         }
 
         if (calcHoverInfo) {
-            this.webGl.context.bindFramebuffer(
-                this.webGl.context.FRAMEBUFFER,
-                this.hoverFramebuffer
-            );
-            this.webGl.context.viewport(0, 0, 1, 1);
-            this.webGl.context.readBuffer(this.webGl.context.COLOR_ATTACHMENT0);
-
-            // Read pixel under controller (e.g. mouse cursor), which contains the picking ID
-            const pixels = new Uint32Array(1);
-            this.webGl.context.readPixels(
-                0,
-                0,
-                1,
-                1,
-                this.webGl.context.RED_INTEGER,
-                this.webGl.context.UNSIGNED_INT,
-                pixels
-            );
-
-            let pickingResult = {
-                node: undefined,
-                controller: 0
+            this.pendingHover = {
+                read: this.startPixelRead(this.hoverFramebuffer, [
+                    this.webGl.context.COLOR_ATTACHMENT0
+                ])
             };
-
-            // Search for node with matching picking ID
-            for (const node of this.nodes) {
-                if (node.pickingColor === pixels[0]) {
-                    pickingResult.node = node;
-                    break;
-                }
-            }
-
-            // Send picking result to Interactivity engine
-            state.graphController.receiveHover(pickingResult);
-
-            if (state.enableHover && state.hoverCallback) {
-                state.hoverCallback(pickingResult);
-            }
         }
 
         // ── Final tonemapping pass → canvas ───────────────────────────────────
         this.tonemapPass(state, aspectOffsetX, aspectOffsetY, aspectWidth, aspectHeight);
 
+        // Ask for another frame while a pick is being read back, so it is collected.
+        if (this.pendingSelection !== undefined || this.pendingHover !== undefined) {
+            this.needsRedraw = true;
+        }
         state.needsRedraw = this.needsRedraw;
+    }
+
+    /**
+     * Starts reading one 32-bit integer per attachment from pixel (0, 0) of a 1x1
+     * framebuffer into a pixel pack buffer, behind a fence. Unlike reading into
+     * client memory, this does not make the CPU wait for the GPU to finish the
+     * frame; finishPixelRead returns the values once it has.
+     * @param {WebGLFramebuffer} framebuffer
+     * @param {number[]} attachments
+     * @returns {{buffer: WebGLBuffer, sync: WebGLSync, count: number}}
+     */
+    startPixelRead(framebuffer, attachments) {
+        const gl = this.webGl.context;
+        const buffer = gl.createBuffer();
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
+        gl.bufferData(gl.PIXEL_PACK_BUFFER, attachments.length * 4, gl.STREAM_READ);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+        attachments.forEach((attachment, index) => {
+            gl.readBuffer(attachment);
+            gl.readPixels(0, 0, 1, 1, gl.RED_INTEGER, gl.UNSIGNED_INT, index * 4);
+        });
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+        const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        gl.flush();
+        return { buffer, sync, count: attachments.length };
+    }
+
+    /**
+     * The values of a read from startPixelRead once the GPU has written them, or
+     * undefined while it has not. A finished read's resources are released.
+     * @param {{buffer: WebGLBuffer, sync: WebGLSync, count: number}} read
+     * @returns {Uint32Array | undefined}
+     */
+    finishPixelRead(read) {
+        const gl = this.webGl.context;
+        if (gl.clientWaitSync(read.sync, 0, 0) === gl.TIMEOUT_EXPIRED) {
+            return undefined;
+        }
+        gl.deleteSync(read.sync);
+        const values = new Uint32Array(read.count);
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, read.buffer);
+        gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, values);
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+        gl.deleteBuffer(read.buffer);
+        return values;
+    }
+
+    // The node drawn with the given picking ID, if any.
+    nodeWithPickingColor(pickingColor) {
+        return this.nodes.find((node) => node.pickingColor === pickingColor);
+    }
+
+    /**
+     * Delivers the selection and hover picks whose read-back has finished to the
+     * interactivity engine and the state's callbacks.
+     * @param {GltfState} state
+     */
+    collectPicks(state) {
+        if (this.pendingSelection !== undefined) {
+            const values = this.finishPixelRead(this.pendingSelection.read);
+            if (values !== undefined) {
+                const { rayOrigin, inverseProjection, inverseView } = this.pendingSelection;
+                this.pendingSelection = undefined;
+                const node = this.nodeWithPickingColor(values[0]);
+                const pickingResult = { node, position: undefined, rayOrigin, controller: 0 };
+                if (node !== undefined) {
+                    // The depth was stored as a uint; map it to [-1, 1] clip space,
+                    // then unproject the pixel's centre to world space.
+                    const z = (values[1] / 4294967295) * 2.0 - 1.0;
+                    const position = vec4.fromValues(0, 0, z, 1);
+                    vec4.transformMat4(position, position, inverseProjection);
+                    vec4.scale(position, position, 1 / position[3]);
+                    vec4.transformMat4(position, position, inverseView);
+                    pickingResult.position = vec3.fromValues(position[0], position[1], position[2]);
+                }
+                state.graphController.receiveSelection(pickingResult);
+                state.selectionCallback?.(pickingResult);
+            }
+        }
+
+        if (this.pendingHover !== undefined) {
+            const values = this.finishPixelRead(this.pendingHover.read);
+            if (values !== undefined) {
+                this.pendingHover = undefined;
+                const pickingResult = { node: this.nodeWithPickingColor(values[0]), controller: 0 };
+                state.graphController.receiveHover(pickingResult);
+                if (state.enableHover && state.hoverCallback) {
+                    state.hoverCallback(pickingResult);
+                }
+            }
+        }
     }
 
     // Draws glTF 2.1 shapes as an overlay: node bounding volumes, and optionally every

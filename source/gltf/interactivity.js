@@ -387,6 +387,21 @@ class GraphController {
     }
 
     /**
+     * Whether any running graph listens for a node being selected, in the root
+     * document or in an instantiated external asset.
+     * @returns {boolean}
+     */
+    hasSelectListeners() {
+        if (!this.hasGraphs()) {
+            return false;
+        }
+        const decorators = [this.decorator, ...this.subControllers.map((sub) => sub.decorator)];
+        return decorators.some(
+            (decorator) => (decorator?.behaveEngine?.selectableNodesIndices?.size ?? 0) > 0
+        );
+    }
+
+    /**
      * True when a node drives an interactivity select listener (`event/onSelect`).
      * The viewer uses this to show a pointer cursor and to skip the
      * focus-on-double-click for interactive nodes.

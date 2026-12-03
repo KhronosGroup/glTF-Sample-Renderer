@@ -1785,6 +1785,7 @@ A controller for managing KHR_interactivity graphs in a glTF scene.
     * [.dispatchEvent(eventName, data)](#GraphController+dispatchEvent)
     * [.dispatchEventOn(source, eventName, data)](#GraphController+dispatchEventOn)
     * [.customEventGroups()](#GraphController+customEventGroups)
+    * [.hasSelectListeners()](#GraphController+hasSelectListeners) ⇒ <code>boolean</code>
     * [.hasSelectListener(node)](#GraphController+hasSelectListener)
     * [.addCustomEventListener(eventName, callback)](#GraphController+addCustomEventListener)
     * [.clearCustomEventListeners()](#GraphController+clearCustomEventListeners)
@@ -1875,6 +1876,13 @@ them. `source` identifies the group (pass it to `dispatchEventOn`): it is
 undefined for the root document and a number for each external asset
 instance. `asset` is the instance's display name, undefined for the root
 document; it is not unique. Each event carries its current throw count.
+
+**Kind**: instance method of [<code>GraphController</code>](#GraphController)  
+<a name="GraphController+hasSelectListeners"></a>
+
+### graphController.hasSelectListeners() ⇒ <code>boolean</code>
+Whether any running graph listens for a node being selected, in the root
+document or in an instantiated external asset.
 
 **Kind**: instance method of [<code>GraphController</code>](#GraphController)  
 <a name="GraphController+hasSelectListener"></a>
