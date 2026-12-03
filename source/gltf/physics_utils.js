@@ -16,8 +16,11 @@ class PhysicsUtils {
 
         while (currentNode !== undefined) {
             if (vec3.equals(currentNode.scale, vec3.fromValues(1, 1, 1)) === false) {
-                const localScale = currentNode.scale;
-                vec3.transformQuat(localScale, currentNode.scale, scaleRotation);
+                const localScale = vec3.transformQuat(
+                    vec3.create(),
+                    currentNode.scale,
+                    scaleRotation
+                );
                 vec3.multiply(scaleFactor, scaleFactor, localScale);
                 scaleRotation = quat.clone(currentRotation);
             }
@@ -110,21 +113,6 @@ class PhysicsUtils {
             mat4.multiply(result, result, chain[i].getLocalTransform());
         }
         return result;
-    }
-
-    /**
-     * The scales of a node and all its ancestors, in order. Collider geometry is
-     * scaled by these (see calculateScaleAndAxis), so comparing this tells whether
-     * a collider needs rescaling. Physics never writes scale.
-     * @param {gltfNode} node
-     * @returns {number[]}
-     */
-    static scaleChain(node) {
-        const scales = [];
-        for (let current = node; current !== undefined; current = current.parentNode) {
-            scales.push(...current.scale);
-        }
-        return scales;
     }
 
     /**

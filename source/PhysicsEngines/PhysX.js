@@ -898,7 +898,8 @@ class NvidiaPhysicsInterface extends PhysicsInterface {
     /**
      * Whether a collider's offset from its actor or its scale changed since the
      * shape was last built, by comparing the local transforms between the actor and
-     * the collider node and the scales along the node's ancestors with the values
+     * the collider node and its effective scale and scale axis (see
+     * PhysicsUtils.calculateScaleAndAxis) with the values
      * recorded last time. The first call records them and reports no change, since
      * the shape was just created from them. The actor's own scale also moves its
      * colliders' offsets, so a scale change counts for both.
@@ -912,7 +913,11 @@ class NvidiaPhysicsInterface extends PhysicsInterface {
         const offset =
             PhysicsUtils.transformBelow(actorNode, node) ??
             mat4.multiply(mat4.create(), actorNode.inverseWorldTransform, node.worldTransform);
-        const scales = PhysicsUtils.scaleChain(node);
+        const { scale, scaleAxis } = PhysicsUtils.calculateScaleAndAxis(node);
+        // The axis only matters for a non-uniform scale.
+        const uniform = scale[0] === scale[1] && scale[1] === scale[2];
+        // The actor's own scale is kept too, as it scales the collider offsets.
+        const scales = [...(uniform ? scale : [...scale, ...scaleAxis]), ...actorNode.scale];
         let byKind = this.colliderSync.get(node);
         if (byKind === undefined) {
             byKind = new Map();
@@ -953,8 +958,8 @@ class NvidiaPhysicsInterface extends PhysicsInterface {
         let currentGeometry = currentShape.getGeometry();
         const currentColliderType = currentGeometry.getType();
         const shapeIndex = collider?.geometry?.shape;
-        let scale = vec3.fromValues(1, 1, 1);
-        let scaleAxis = quat.create();
+        let scale;
+        let scaleAxis;
         if (shapeIndex !== undefined) {
             const gltfShape = gltf.shapes[shapeIndex];
             if (gltfShape.type === "mesh" || gltfShape.type === "convexMesh") {
@@ -1009,6 +1014,7 @@ class NvidiaPhysicsInterface extends PhysicsInterface {
                     this.PhysX.destroy(pxRotation);
                 } else if (dirty || scaleChanged) {
                     // Recreate simple shape collider
+                    ({ scale, scaleAxis } = PhysicsUtils.calculateScaleAndAxis(node));
                     const newGeometry = this.generateSimpleShape(gltfShape, scale, scaleAxis);
                     currentGeometry.release?.();
                     if (newGeometry.getType() !== currentColliderType) {
