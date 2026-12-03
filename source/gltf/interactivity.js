@@ -796,7 +796,7 @@ class SampleViewerDecorator extends interactivity.ADecorator {
                 const nodeIndex = parseInt(pathParts[2]);
                 const node = this.world.gltf.nodes[nodeIndex];
                 node.scene.applyTransformHierarchy(this.world.gltf);
-                return node.getRenderedWorldTransform().slice(0);
+                return node.worldTransform.slice(0);
             },
             (_path, _value) => {},
             "float4x4",
@@ -809,19 +809,9 @@ class SampleViewerDecorator extends interactivity.ADecorator {
             (path) => {
                 const pathParts = path.split("/");
                 const nodeIndex = parseInt(pathParts[2]);
-                const node = this.world.gltf.nodes[nodeIndex];
-                if (!node.scaledPhysicsTransform) {
-                    return node.getLocalTransform();
-                }
-                node.scene.applyTransformHierarchy(this.world.gltf);
-                const parentTransform = node.parentNode
-                    ? node.parentNode.getRenderedWorldTransform()
-                    : mat4.create();
-                const parentInverse = mat4.create();
-                mat4.invert(parentInverse, parentTransform);
-                const localTransform = mat4.create();
-                mat4.multiply(localTransform, parentInverse, node.getRenderedWorldTransform());
-                return localTransform;
+                // Physics writes simulated poses into translation and rotation,
+                // so the local transform is current for simulated nodes too.
+                return mat4.clone(this.world.gltf.nodes[nodeIndex].getLocalTransform());
             },
             (_path, _value) => {},
             "float4x4",

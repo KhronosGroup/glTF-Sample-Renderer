@@ -757,7 +757,7 @@ class gltfRenderer {
 
         let counter = 0;
         this.opaqueDrawables = Object.groupBy(this.opaqueDrawables, (a) => {
-            const winding = Math.sign(mat4.determinant(a.node.getRenderedWorldTransform()));
+            const winding = Math.sign(mat4.determinant(a.node.worldTransform));
             const id = `${documentOf(a.node).documentId}_${a.node.mesh}_${winding}_${a.primitiveIndex}`;
             // Disable instancing for skins, morph targets and if the GPU attributes limit is reached.
             // Additionally we define a new id for each instance of the EXT_mesh_gpu_instancing extension.
@@ -978,7 +978,7 @@ class gltfRenderer {
             if (instance.length > 1) {
                 instanceOffset = [];
                 for (const iDrawable of instance) {
-                    instanceOffset.push(iDrawable.node.getRenderedWorldTransform());
+                    instanceOffset.push(iDrawable.node.worldTransform);
                 }
             } else if (instance[0].node.instanceMatrices !== undefined) {
                 // Set instance matrices for EXT_mesh_gpu_instancing extension
@@ -1710,7 +1710,7 @@ class gltfRenderer {
                 const physics = node.extensions?.KHR_physics_rigid_bodies;
                 for (const geometry of [physics?.collider?.geometry, physics?.trigger?.geometry]) {
                     if (geometry?.shape !== undefined) {
-                        add(gltf.shapes[geometry.shape], node.getRenderedWorldTransform(), false);
+                        add(gltf.shapes[geometry.shape], node.worldTransform, false);
                     }
                 }
             }
@@ -1771,7 +1771,7 @@ class gltfRenderer {
 
         return boundsContain(
             transformedBounds(boundsCorners(buffers.localBounds), transform),
-            transformedBounds(new Float32Array(meshCorners), node.getRenderedWorldTransform())
+            transformedBounds(new Float32Array(meshCorners), node.worldTransform)
         );
     }
 
@@ -1853,11 +1853,7 @@ class gltfRenderer {
         const gltf = node?.ownerDocument ?? state.gltf;
         // Request an async worker sort each frame (no-op if the previous sort
         // has not yet finished or no worker is available).
-        const modelViewMatrix = mat4.multiply(
-            mat4.create(),
-            viewMatrix,
-            node.getRenderedWorldTransform()
-        );
+        const modelViewMatrix = mat4.multiply(mat4.create(), viewMatrix, node.worldTransform);
         primitive.requestSort(node, modelViewMatrix);
         if (primitive.sortPending) {
             this.needsRedraw = true;
@@ -1913,7 +1909,7 @@ class gltfRenderer {
         this.webGl.context.uniformMatrix4fv(
             this.shader.getUniformLocation("u_ModelMatrix"),
             false,
-            node.getRenderedWorldTransform()
+            node.worldTransform
         );
 
         const rotationMatrixInv = mat3.create();
@@ -2239,10 +2235,10 @@ class gltfRenderer {
             this.webGl.context.uniform1i(this.shader.getUniformLocation("u_MaterialID"), renderpassConfiguration.drawID);
         }
 
-        const worldTransform = node.getRenderedWorldTransform();
+        const worldTransform = node.worldTransform;
       
         const normalMatrix = mat4.create();
-        mat4.invert(normalMatrix, node.getRenderedWorldTransform());
+        mat4.invert(normalMatrix, node.worldTransform);
         mat4.transpose(normalMatrix, normalMatrix);
 
         // update model dependant matrices once per node
@@ -2579,7 +2575,7 @@ class gltfRenderer {
         }
         gl.useProgram(this.shader.program);
 
-        const worldTransform = node.getRenderedWorldTransform();
+        const worldTransform = node.worldTransform;
         const normalMatrix = mat4.create();
         mat4.invert(normalMatrix, worldTransform);
         mat4.transpose(normalMatrix, normalMatrix);
@@ -2756,7 +2752,7 @@ class gltfRenderer {
                 const camera = gltf.cameras[node.camera];
                 if (camera !== undefined) {
                     gizmos.push({
-                        modelMatrix: node.getRenderedWorldTransform(),
+                        modelMatrix: node.worldTransform,
                         color: GIZMO_CAMERA_COLOR,
                         lines: createCameraGizmoLines(
                             camera,
@@ -2777,7 +2773,7 @@ class gltfRenderer {
                 if (light !== undefined) {
                     const color = light.color ?? [1, 1, 1];
                     gizmos.push({
-                        modelMatrix: node.getRenderedWorldTransform(),
+                        modelMatrix: node.worldTransform,
                         color: vec4.fromValues(color[0], color[1], color[2], 1.0),
                         lines: createLightGizmoLines(light)
                     });
@@ -2887,7 +2883,7 @@ class gltfRenderer {
 
                 for (const jointIndex of joints) {
                     const joint = document.nodes[jointIndex];
-                    const transform = joint.getRenderedWorldTransform();
+                    const transform = joint.worldTransform;
 
                     if (!marked.has(joint)) {
                         marked.add(joint);
@@ -2902,10 +2898,7 @@ class gltfRenderer {
                     if (parent !== undefined && joints.has(parent)) {
                         const from = vec3.create();
                         const to = vec3.create();
-                        mat4.getTranslation(
-                            from,
-                            document.nodes[parent].getRenderedWorldTransform()
-                        );
+                        mat4.getTranslation(from, document.nodes[parent].worldTransform);
                         mat4.getTranslation(to, transform);
                         connections.push(from[0], from[1], from[2], to[0], to[1], to[2]);
                     }
@@ -2970,7 +2963,7 @@ class gltfRenderer {
             const lines = [];
             appendBoxLines(lines, min, max);
             gizmos.push({
-                modelMatrix: node.getRenderedWorldTransform(),
+                modelMatrix: node.worldTransform,
                 color: GIZMO_AABB_COLOR,
                 lines: new Float32Array(lines)
             });

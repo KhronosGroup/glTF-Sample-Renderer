@@ -1920,7 +1920,7 @@ Controller for managing the physics simulation of a glTF scene.
     * [.initializeEngine(engine)](#PhysicsController+initializeEngine)
     * [.getEngineVersion()](#PhysicsController+getEngineVersion) ⇒ <code>string</code> \| <code>undefined</code>
     * [.loadScene(state, sceneIndex)](#PhysicsController+loadScene)
-    * [.resetScene(gltf)](#PhysicsController+resetScene)
+    * [.resetScene()](#PhysicsController+resetScene)
     * [.setPhysicsEnabled(state, enabled)](#PhysicsController+setPhysicsEnabled)
     * [.resumeSimulation()](#PhysicsController+resumeSimulation)
     * [.pauseSimulation()](#PhysicsController+pauseSimulation)
@@ -1966,15 +1966,11 @@ Resets all dirty flags.
 
 <a name="PhysicsController+resetScene"></a>
 
-### physicsController.resetScene(gltf)
-Resets the current physics state.
+### physicsController.resetScene()
+Resets the current physics state and snaps simulated nodes back to their
+authored transforms.
 
 **Kind**: instance method of [<code>PhysicsController</code>](#PhysicsController)  
-
-| Param | Type |
-| --- | --- |
-| gltf | <code>glTF</code> | 
-
 <a name="PhysicsController+setPhysicsEnabled"></a>
 
 ### physicsController.setPhysicsEnabled(state, enabled)

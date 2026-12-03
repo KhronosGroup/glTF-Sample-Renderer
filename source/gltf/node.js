@@ -45,14 +45,8 @@ class gltfNode extends GltfObject {
         this.parentNode = undefined;
         this.scene = undefined;
         this.ownerDocument = undefined;
-        this.physicsTransform = undefined;
-        this.scaledPhysicsTransform = undefined;
         // The child document instantiated at this node, one clone per referencing node.
         this.externalAssetInstance = undefined;
-
-        // These are set if this or any parent transform changed
-        this.dirtyTransform = true;
-        this.dirtyScale = true;
     }
 
     // eslint-disable-next-line no-unused-vars
@@ -200,9 +194,19 @@ class gltfNode extends GltfObject {
         mat4.getTranslation(this.translation, this.matrix);
     }
 
+    // Whether translation, rotation or scale holds a runtime value (from an
+    // animation, interactivity or physics) over the authored one.
+    hasRuntimeTransform() {
+        return ["rotation", "scale", "translation"].some(
+            (prop) => this.animatedPropertyObjects[prop].animatedValue !== null
+        );
+    }
+
     getLocalTransform() {
-        // Matrices are never animated, so if a matrix is present we can just use it directly
-        if (this.matrix !== undefined) {
+        // A node authored with a matrix keeps it until something writes its
+        // translation, rotation or scale at runtime; those start out as the
+        // matrix's decomposition (see applyMatrix).
+        if (this.matrix !== undefined && !this.hasRuntimeTransform()) {
             return this.matrix;
         }
         return mat4.fromRotationTranslationScale(
@@ -211,27 +215,6 @@ class gltfNode extends GltfObject {
             this.translation,
             this.scale
         );
-    }
-
-    getRenderedWorldTransform() {
-        return this.scaledPhysicsTransform ?? this.worldTransform;
-    }
-
-    isLocalTransformDirty() {
-        for (const prop of ["rotation", "scale", "translation"]) {
-            if (this.animatedPropertyObjects[prop].dirty) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    clearTransformDirty() {
-        for (const prop of ["rotation", "scale", "translation"]) {
-            this.animatedPropertyObjects[prop].dirty = false;
-        }
-        this.dirtyTransform = false;
-        this.dirtyScale = false;
     }
 }
 

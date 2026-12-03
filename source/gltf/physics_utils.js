@@ -85,89 +85,68 @@ class PhysicsUtils {
     }
 
     /**
-     * Recursively propagates a parent world transform down the node hierarchy,
-     * computing and storing the scaled physics transform for each non-motion node.
-     * Stops traversal at nodes that carry motion data.
-     *
-     * @param {glTF} gltf - The glTF asset containing the full node array.
-     * @param {gltfNode} node - The current node to process.
-     * @param {Float32Array} parentTransform - The 4x4 world transform of the parent node.
+     * The transform of `node` relative to its ancestor `ancestor`: the product of
+     * the local transforms below `ancestor` down to and including `node`, or the
+     * identity when they are the same node. Being built from local values only,
+     * it is bit-for-bit stable while those values don't change, so it can be
+     * compared to detect that they did. Returns undefined when `ancestor` is not
+     * an ancestor of `node` within its document.
+     * @param {gltfNode} ancestor
+     * @param {gltfNode} node
+     * @returns {mat4 | undefined}
      */
-    static applyTransformRecursively(gltf, node, parentTransform) {
-        if (node.extensions?.KHR_physics_rigid_bodies?.motion !== undefined) {
-            return;
+    static transformBelow(ancestor, node) {
+        const chain = [];
+        let current = node;
+        while (current !== ancestor) {
+            if (current === undefined) {
+                return undefined;
+            }
+            chain.push(current);
+            current = current.parentNode;
         }
-        const localTransform = node.getLocalTransform();
-        const globalTransform = mat4.create();
-        mat4.multiply(globalTransform, parentTransform, localTransform);
-        node.scaledPhysicsTransform = globalTransform;
-        for (const childIndex of node.children) {
-            const childNode = gltf.nodes[childIndex];
-            this.applyTransformRecursively(gltf, childNode, globalTransform);
+        const result = mat4.create();
+        for (let i = chain.length - 1; i >= 0; i--) {
+            mat4.multiply(result, result, chain[i].getLocalTransform());
         }
+        return result;
     }
 
     /**
-     * Checks if the joint space of a joint node has changed by traversing up the hierarchy to find any dirty transforms.
-     * @param {gltfNode} jointNode
-     * @returns {boolean}
+     * The scales of a node and all its ancestors, in order. Collider geometry is
+     * scaled by these (see calculateScaleAndAxis), so comparing this tells whether
+     * a collider needs rescaling. Physics never writes scale.
+     * @param {gltfNode} node
+     * @returns {number[]}
      */
-    static hasJointSpaceChanged(jointNode) {
-        if (jointNode.dirtyTransform === false) {
-            return false;
+    static scaleChain(node) {
+        const scales = [];
+        for (let current = node; current !== undefined; current = current.parentNode) {
+            scales.push(...current.scale);
         }
-        let currentNode = jointNode;
-        while (
-            currentNode !== undefined &&
-            currentNode.extensions?.KHR_physics_rigid_bodies?.motion === undefined
-        ) {
-            if (currentNode.isLocalTransformDirty()) {
-                return true;
-            }
-            currentNode = currentNode.parent;
-        }
-        return false;
+        return scales;
     }
 
     /**
      * Recursively traverses the node hierarchy of a motion to find all colliders and triggers, and applies the custom function to them.
      * The custom function has the following signature:
-     * function(gltf, node, collider/trigger, motionNode, computedWorldTransform, offsetChanged, scaleChanged, isTrigger, ...args)
-     * offsetChanged and scaleChanged are cumulative values that indicate whether any node in the hierarchy has a dirty offset or scale,
-     * which can be used to determine if the physics shape needs to be updated.
+     * function(gltf, node, collider/trigger, motionNode, worldTransform, isTrigger, ...args)
      * isTrigger indicates whether the current geometry is a trigger or a collider.
      *
      * @param {gltf} gltf
      * @param {gltfNode} node
      * @param {KHR_physics_rigid_bodies_collider | KHR_physics_rigid_bodies_trigger} collider
      * @param {gltfNode} motionNode
-     * @param {boolean} offsetChanged
-     * @param {boolean} scaleChanged
      * @param {Function} customFunction
      * @param {Array} args
      */
-    static recurseCollider(
-        gltf,
-        node,
-        collider,
-        motionNode,
-        offsetChanged,
-        scaleChanged,
-        customFunction,
-        args = []
-    ) {
+    static recurseCollider(gltf, node, collider, motionNode, customFunction, args = []) {
         // Do not add other motion bodies' shapes to this actor
         if (node.extensions?.KHR_physics_rigid_bodies?.motion !== undefined) {
             return;
         }
 
         const computedWorldTransform = node.worldTransform;
-        if (node.animatedPropertyObjects.scale.dirty) {
-            scaleChanged = true;
-        }
-        if (node.isLocalTransformDirty()) {
-            offsetChanged = true;
-        }
 
         // Found a collider geometry
         if (
@@ -180,8 +159,6 @@ class PhysicsUtils {
                 node.extensions.KHR_physics_rigid_bodies.collider,
                 motionNode,
                 computedWorldTransform,
-                offsetChanged,
-                scaleChanged,
                 false,
                 ...args
             );
@@ -198,8 +175,6 @@ class PhysicsUtils {
                 node.extensions.KHR_physics_rigid_bodies.trigger,
                 motionNode,
                 computedWorldTransform,
-                offsetChanged,
-                scaleChanged,
                 true,
                 ...args
             );
@@ -207,16 +182,7 @@ class PhysicsUtils {
 
         for (const childIndex of node.children) {
             const childNode = gltf.nodes[childIndex];
-            this.recurseCollider(
-                gltf,
-                childNode,
-                collider,
-                motionNode,
-                offsetChanged,
-                scaleChanged,
-                customFunction,
-                args
-            );
+            this.recurseCollider(gltf, childNode, collider, motionNode, customFunction, args);
         }
     }
 }

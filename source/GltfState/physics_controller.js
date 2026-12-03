@@ -117,7 +117,7 @@ class PhysicsController {
      * @param {number} sceneIndex
      */
     loadScene(state, sceneIndex) {
-        this.resetScene(state.gltf);
+        this.resetScene();
         if (!this.physicsEnabled) {
             this.enabled = false;
             return;
@@ -239,10 +239,17 @@ class PhysicsController {
     }
 
     /**
-     * Resets the current physics state.
-     * @param {glTF} gltf
+     * Resets the current physics state and snaps simulated nodes back to their
+     * authored transforms.
      */
-    resetScene(gltf) {
+    resetScene() {
+        // Physics wrote simulated poses into the bodies' translation and rotation as
+        // runtime values; dropping them snaps the bodies back to their authored
+        // transforms (descendants follow through the hierarchy).
+        for (const node of [...this.kinematicActors, ...this.dynamicActors]) {
+            node.animatedPropertyObjects.translation.rest();
+            node.animatedPropertyObjects.rotation.rest();
+        }
         this.staticActors = [];
         this.kinematicActors = [];
         this.dynamicActors = [];
@@ -257,18 +264,6 @@ class PhysicsController {
         this.hasRuntimeAnimationTargets = false;
         this.morphWeights.clear();
         this.timeAccumulator = 0;
-        // Clear the simulated transforms of the root document and every instantiated
-        // external asset, so rigid bodies snap back to their authored transforms.
-        const clearTransforms = (document) => {
-            for (const node of document?.nodes ?? []) {
-                node.physicsTransform = undefined;
-                node.scaledPhysicsTransform = undefined;
-            }
-        };
-        clearTransforms(gltf);
-        for (const document of instantiatedDocuments(gltf)) {
-            clearTransforms(document);
-        }
         if (this.engine) {
             this.engine.resetSimulation();
         }
@@ -292,7 +287,7 @@ class PhysicsController {
             this.loadScene(state, state.sceneIndex);
         } else {
             this.pauseSimulation();
-            this.resetScene(state.gltf);
+            this.resetScene();
             this.enabled = false;
         }
     }
@@ -345,10 +340,26 @@ class PhysicsController {
         }
         // Advance the simulation in fixed-size steps so that small, fast-moving
         // bodies cannot tunnel through geometry in a single large step.
+        let stepped = false;
         while (this.enabled && this.engine && this.timeAccumulator >= this.simulationStepTime) {
             this.engine.simulateStep(state, this.simulationStepTime);
             this.timeAccumulator -= this.simulationStepTime;
+            stepped = true;
         }
+        if (stepped) {
+            this._writeBackPoses(state);
+        }
+    }
+
+    // Writes the simulated body poses into the nodes' local transforms, as the
+    // spec asks after every step, and brings all world transforms up to date.
+    _writeBackPoses(state) {
+        const scene = state.gltf.scenes[state.sceneIndex];
+        if (scene === undefined) {
+            return;
+        }
+        scene.applyTransformHierarchy(state.gltf, undefined, this.engine.getSimulatedPoses());
+        this.engine.markTransformsSynced();
     }
 
     _updateColliders(state, node, isTrigger = false) {
@@ -365,16 +376,7 @@ class PhysicsController {
         }
 
         if (collider?.geometry?.shape !== undefined || collider?.geometry?.mesh !== undefined) {
-            this.engine.updateCollider(
-                owner,
-                node,
-                collider,
-                node,
-                node.worldTransform,
-                false,
-                node.dirtyScale,
-                isTrigger
-            );
+            this.engine.updateCollider(owner, node, collider, node, node.worldTransform, isTrigger);
         }
 
         if (
@@ -388,8 +390,6 @@ class PhysicsController {
                 node.extensions?.KHR_physics_rigid_bodies?.trigger,
                 node,
                 node.worldTransform,
-                false,
-                node.dirtyScale,
                 true
             );
         }
@@ -406,8 +406,6 @@ class PhysicsController {
                     childNode,
                     collider,
                     node,
-                    node.dirtyScale,
-                    node.dirtyScale,
                     this.engine.updateCollider.bind(this.engine)
                 );
             }

@@ -7,7 +7,7 @@ import { boundsCorners, shapeBounds, transformedBounds } from "../Renderer/debug
 // The world transforms a node's mesh is drawn at: the node transform itself, or
 // one per instance when EXT_mesh_gpu_instancing supplies instance transforms.
 function nodeTransforms(node) {
-    const base = node.getRenderedWorldTransform();
+    const base = node.worldTransform;
     if (node.instanceMatrices === undefined || node.instanceMatrices.length === 0) {
         return [base];
     }

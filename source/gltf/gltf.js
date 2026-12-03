@@ -417,10 +417,6 @@ class glTF extends GltfObject {
      */
     resetAllDirtyFlags() {
         AnimatableProperty.resetAllDirtyFlags();
-        for (const node of this.nodes) {
-            node.dirtyScale = false;
-            node.dirtyTransform = false;
-        }
     }
 }
 

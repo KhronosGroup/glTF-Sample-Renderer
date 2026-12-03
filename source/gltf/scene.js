@@ -1,4 +1,4 @@
-import { mat4, quat } from "gl-matrix";
+import { mat4, quat, vec3 } from "gl-matrix";
 import { GltfObject } from "./gltf_object";
 
 // The roots of the scene an external asset instance contributes at a node, or an empty
@@ -15,6 +15,25 @@ function externalAssetRoots(node) {
     return scene.nodes.map((index) => instance.nodes[index]);
 }
 
+// Sets a node's local translation and rotation so that, under the given parent
+// transform, the node sits at the world pose. Written as runtime values, like an
+// animation's, so the authored values remain for a reset.
+function setLocalFromWorldPose(node, pose, parentTransform, parentRotation) {
+    const parentInverse = mat4.invert(mat4.create(), parentTransform);
+    if (parentInverse === null) {
+        return;
+    }
+    const translation = vec3.transformMat4(vec3.create(), pose.position, parentInverse);
+    const rotation = quat.multiply(
+        quat.create(),
+        quat.invert(quat.create(), parentRotation),
+        pose.rotation
+    );
+    quat.normalize(rotation, rotation);
+    node.animatedPropertyObjects.translation.animate(translation);
+    node.animatedPropertyObjects.rotation.animate(rotation);
+}
+
 class gltfScene extends GltfObject {
     static animatedProperties = [];
     static readOnlyAnimatedProperties = ["nodes"];
@@ -28,47 +47,42 @@ class gltfScene extends GltfObject {
         super.initGl(gltf, webGlContext);
     }
 
-    applyTransformHierarchy(gltf, rootTransform = mat4.create()) {
-        function applyTransform(
-            gltf,
-            node,
-            parentTransform,
-            parentRotation,
-            parentDirty,
-            parentScaleDirty
-        ) {
-            const nodeDirty = parentDirty || node.isLocalTransformDirty();
-            node.dirtyTransform = nodeDirty;
-            node.dirtyScale = false;
-            if (nodeDirty) {
-                mat4.multiply(node.worldTransform, parentTransform, node.getLocalTransform());
-                mat4.invert(node.inverseWorldTransform, node.worldTransform);
-                quat.multiply(node.worldQuaternion, parentRotation, node.rotation);
-                mat4.getScaling(node.worldScale, node.worldTransform);
-                if (parentScaleDirty || node.animatedPropertyObjects["scale"].dirty) {
-                    node.dirtyScale = true;
-                }
+    /**
+     * Recomputes every node's world transform from the local transforms.
+     *
+     * `worldPoses` optionally maps nodes to a world pose `{ position, rotation }`
+     * that the node should take on, such as a rigid body's simulated pose. Such a
+     * node's local translation and rotation are set (as runtime values) so that
+     * its world transform matches the pose under its parent as it is now; its
+     * scale is kept. Parents are resolved before their children, so a pose is
+     * met even when an ancestor moved in the same pass.
+     */
+    applyTransformHierarchy(gltf, rootTransform = mat4.create(), worldPoses = undefined) {
+        function applyTransform(gltf, node, parentTransform, parentRotation) {
+            const pose = worldPoses?.get(node);
+            if (pose !== undefined) {
+                setLocalFromWorldPose(node, pose, parentTransform, parentRotation);
             }
 
-            if (nodeDirty && node.instanceMatrices) {
-                node.instanceWorldTransforms = [];
-                for (let i = 0; i < node.instanceMatrices.length; i++) {
-                    const instanceTransform = node.instanceMatrices[i];
-                    const instanceWorldTransform = mat4.create();
-                    mat4.multiply(instanceWorldTransform, node.worldTransform, instanceTransform);
-                    node.instanceWorldTransforms.push(instanceWorldTransform);
-                }
+            const previousWorld = node.instanceMatrices ? mat4.clone(node.worldTransform) : null;
+            mat4.multiply(node.worldTransform, parentTransform, node.getLocalTransform());
+            mat4.invert(node.inverseWorldTransform, node.worldTransform);
+            quat.multiply(node.worldQuaternion, parentRotation, node.rotation);
+            mat4.getScaling(node.worldScale, node.worldTransform);
+
+            // Instanced transforms are only rebuilt when the node moved.
+            if (
+                node.instanceMatrices &&
+                (node.instanceWorldTransforms === undefined ||
+                    !mat4.exactEquals(previousWorld, node.worldTransform))
+            ) {
+                node.instanceWorldTransforms = node.instanceMatrices.map((instanceTransform) =>
+                    mat4.multiply(mat4.create(), node.worldTransform, instanceTransform)
+                );
             }
 
             for (const child of node.children) {
-                applyTransform(
-                    gltf,
-                    gltf.nodes[child],
-                    node.worldTransform,
-                    node.worldQuaternion,
-                    nodeDirty,
-                    node.dirtyScale
-                );
+                applyTransform(gltf, gltf.nodes[child], node.worldTransform, node.worldQuaternion);
             }
 
             // An instantiated external asset hangs below the node, so its roots continue
@@ -78,21 +92,12 @@ class gltfScene extends GltfObject {
                     node.externalAssetInstance,
                     root,
                     node.worldTransform,
-                    node.worldQuaternion,
-                    nodeDirty,
-                    node.dirtyScale
+                    node.worldQuaternion
                 );
             }
         }
         for (const node of this.nodes) {
-            applyTransform(gltf, gltf.nodes[node], rootTransform, quat.create(), false, false);
-        }
-    }
-
-    resetHierarchyDirtyFlags(gltf) {
-        for (const nodeIndex of this.nodes) {
-            const node = gltf.nodes[nodeIndex];
-            node.clearTransformDirty();
+            applyTransform(gltf, gltf.nodes[node], rootTransform, quat.create());
         }
     }
 

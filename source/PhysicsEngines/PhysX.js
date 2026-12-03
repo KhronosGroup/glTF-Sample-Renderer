@@ -42,6 +42,18 @@ class NvidiaPhysicsInterface extends PhysicsInterface {
         this.filterOffsets = new Map();
         this.materialOffsets = new Map();
 
+        // Change detection by comparison instead of dirty flags. `syncedWorld` holds
+        // each actor node's world transform as of the last sync with its actor; a
+        // different world transform means something else (an animation, interactivity
+        // or a moving parent) moved the node, and the actor follows. Those nodes are
+        // in `externallyMoved` for the current frame. `colliderSync` and `jointSync`
+        // hold the local offsets and scales that shapes and joint frames were last
+        // built from.
+        this.syncedWorld = new Map();
+        this.externallyMoved = new Set();
+        this.colliderSync = new Map();
+        this.jointSync = new Map();
+
         // Need for memory management
         this.convexMeshes = [];
         this.triangleMeshes = [];
@@ -401,8 +413,9 @@ class NvidiaPhysicsInterface extends PhysicsInterface {
     subStepSimulation(state, deltaTime) {
         // eslint-disable-next-line no-unused-vars
         for (const [node, { actor, pxShapeMap }] of this.nodeToActor.entries()) {
-            if (node.dirtyTransform) {
-                // Node transform is currently animated
+            if (this.externallyMoved.has(node)) {
+                // An animation or interactivity moved the node this frame; it takes
+                // priority over the simulation.
                 continue;
             }
             const motion = node.extensions?.KHR_physics_rigid_bodies?.motion;
@@ -410,17 +423,11 @@ class NvidiaPhysicsInterface extends PhysicsInterface {
                 const linearVelocity = motion.computedLinearVelocity ?? motion.linearVelocity;
                 const angularVelocity = motion.computedAngularVelocity ?? motion.angularVelocity;
                 if (linearVelocity !== undefined || angularVelocity !== undefined) {
-                    const worldTransform = node.physicsTransform ?? node.worldTransform;
-                    const targetPosition = vec3.create();
-                    targetPosition[0] = worldTransform[12];
-                    targetPosition[1] = worldTransform[13];
-                    targetPosition[2] = worldTransform[14];
-                    let nodeRotation = quat.create();
-                    if (node.physicsTransform !== undefined) {
-                        mat4.getRotation(nodeRotation, worldTransform);
-                    } else {
-                        nodeRotation = quat.clone(node.worldQuaternion);
-                    }
+                    // Advance from the actor's own pose, which is current across
+                    // sub-steps.
+                    const pose = actor.getGlobalPose();
+                    const targetPosition = vec3.fromValues(pose.p.x, pose.p.y, pose.p.z);
+                    const nodeRotation = quat.fromValues(pose.q.x, pose.q.y, pose.q.z, pose.q.w);
                     if (linearVelocity !== undefined) {
                         const acceleration = vec3.create();
                         vec3.scale(acceleration, linearVelocity, deltaTime);
@@ -460,15 +467,6 @@ class NvidiaPhysicsInterface extends PhysicsInterface {
                     this.PhysX.destroy(pos);
                     this.PhysX.destroy(rot);
                     this.PhysX.destroy(transform);
-
-                    const physicsTransform = mat4.create();
-                    mat4.fromRotationTranslation(physicsTransform, nodeRotation, targetPosition);
-
-                    const scaledPhysicsTransform = mat4.create();
-                    mat4.scale(scaledPhysicsTransform, physicsTransform, node.worldScale);
-
-                    node.physicsTransform = physicsTransform;
-                    node.scaledPhysicsTransform = scaledPhysicsTransform;
                 }
             } else if (motion && motion.gravityFactor !== 1.0) {
                 const force = new this.PhysX.PxVec3(0, -9.81 * motion.gravityFactor, 0);
@@ -505,68 +503,40 @@ class NvidiaPhysicsInterface extends PhysicsInterface {
         this.changeDebugVisualization();
 
         this.subStepSimulation(state, deltaTime);
+    }
 
-        // eslint-disable-next-line no-unused-vars
-        for (const [node, { actor, pxShapeMap }] of this.nodeToActor.entries()) {
-            const motion = node.extensions?.KHR_physics_rigid_bodies?.motion;
-            if (motion && !motion.isKinematic && !node.dirtyTransform) {
-                const transform = actor.getGlobalPose();
-                const position = vec3.fromValues(transform.p.x, transform.p.y, transform.p.z);
-                const rotation = quat.fromValues(
-                    transform.q.x,
-                    transform.q.y,
-                    transform.q.z,
-                    transform.q.w
-                );
-
-                const physicsTransform = mat4.create();
-                mat4.fromRotationTranslation(physicsTransform, rotation, position);
-
-                node.physicsTransform = physicsTransform;
-
-                const rotationBetween = quat.create();
-
-                let parentNode = node;
-                while (parentNode.parentNode !== undefined) {
-                    parentNode = parentNode.parentNode;
-                }
-
-                quat.invert(rotationBetween, node.worldQuaternion);
-                quat.multiply(rotationBetween, rotation, rotationBetween);
-
-                const rotMat = mat3.create();
-                mat3.fromQuat(rotMat, rotationBetween);
-
-                const scaleRot = mat3.create();
-                mat3.fromMat4(scaleRot, node.worldTransform);
-
-                mat3.multiply(scaleRot, rotMat, scaleRot);
-
-                const scaledPhysicsTransform = mat4.create();
-                scaledPhysicsTransform[0] = scaleRot[0];
-                scaledPhysicsTransform[1] = scaleRot[1];
-                scaledPhysicsTransform[2] = scaleRot[2];
-                scaledPhysicsTransform[4] = scaleRot[3];
-                scaledPhysicsTransform[5] = scaleRot[4];
-                scaledPhysicsTransform[6] = scaleRot[5];
-                scaledPhysicsTransform[8] = scaleRot[6];
-                scaledPhysicsTransform[9] = scaleRot[7];
-                scaledPhysicsTransform[10] = scaleRot[8];
-                scaledPhysicsTransform[12] = position[0];
-                scaledPhysicsTransform[13] = position[1];
-                scaledPhysicsTransform[14] = position[2];
-
-                node.scaledPhysicsTransform = scaledPhysicsTransform;
-                const owner = node.ownerDocument ?? state.gltf;
-                for (const childIndex of node.children) {
-                    const childNode = owner.nodes[childIndex];
-                    PhysicsUtils.applyTransformRecursively(
-                        owner,
-                        childNode,
-                        node.scaledPhysicsTransform
-                    );
-                }
+    /**
+     * The world poses of the simulated bodies (kinematic and dynamic), for writing
+     * back into their nodes. Bodies an animation or interactivity moved this frame
+     * are left out: those writes take priority.
+     *
+     * @returns {Map<object, {position: vec3, rotation: quat}>} Node to world pose.
+     */
+    getSimulatedPoses() {
+        const poses = new Map();
+        for (const [node, { actor }] of this.nodeToActor.entries()) {
+            if (
+                node.extensions?.KHR_physics_rigid_bodies?.motion === undefined ||
+                this.externallyMoved.has(node)
+            ) {
+                continue;
             }
+            const pose = actor.getGlobalPose();
+            poses.set(node, {
+                position: vec3.fromValues(pose.p.x, pose.p.y, pose.p.z),
+                rotation: quat.fromValues(pose.q.x, pose.q.y, pose.q.z, pose.q.w)
+            });
+        }
+        return poses;
+    }
+
+    /**
+     * Records every actor node's current world transform as in sync with its actor,
+     * after the simulated poses were written back.
+     */
+    markTransformsSynced() {
+        for (const node of this.nodeToActor.keys()) {
+            this.syncedWorld.set(node, mat4.clone(node.worldTransform));
         }
     }
 
@@ -632,6 +602,10 @@ class NvidiaPhysicsInterface extends PhysicsInterface {
         }
 
         this.shapeToNode.clear();
+        this.syncedWorld.clear();
+        this.externallyMoved.clear();
+        this.colliderSync.clear();
+        this.jointSync.clear();
     }
 
     /**
@@ -799,17 +773,25 @@ class NvidiaPhysicsInterface extends PhysicsInterface {
 
     /**
      * Synchronises the PhysX actor pose with the node's current world transform when
-     * the node has been flagged as dirty (e.g. by an animation). For kinematic actors
-     * `setKinematicTarget` is used; for others `setGlobalPose` is used directly.
+     * something other than the simulation moved the node (e.g. an animation, an
+     * interactivity write or a moving parent): its world transform no longer matches
+     * the one last synced. For kinematic actors `setKinematicTarget` is used; for
+     * others `setGlobalPose` is used directly.
      *
      * @param {object} node - The glTF node whose actor transform should be updated.
      */
     updateActorTransform(node) {
-        if (node.dirtyTransform) {
-            const actor = this.nodeToActor.get(node)?.actor;
-            if (actor === undefined) {
-                return;
-            }
+        const actor = this.nodeToActor.get(node)?.actor;
+        if (actor === undefined) {
+            return;
+        }
+        const synced = this.syncedWorld.get(node);
+        const moved = synced !== undefined && !mat4.exactEquals(synced, node.worldTransform);
+        this.syncedWorld.set(node, mat4.clone(node.worldTransform));
+        if (!moved) {
+            this.externallyMoved.delete(node);
+        } else {
+            this.externallyMoved.add(node);
             const pxPos = new this.PhysX.PxVec3(
                 node.worldTransform[12],
                 node.worldTransform[13],
@@ -914,6 +896,43 @@ class NvidiaPhysicsInterface extends PhysicsInterface {
     }
 
     /**
+     * Whether a collider's offset from its actor or its scale changed since the
+     * shape was last built, by comparing the local transforms between the actor and
+     * the collider node and the scales along the node's ancestors with the values
+     * recorded last time. The first call records them and reports no change, since
+     * the shape was just created from them. The actor's own scale also moves its
+     * colliders' offsets, so a scale change counts for both.
+     *
+     * @param {object} node - The node that owns the collider shape.
+     * @param {object} actorNode - The node that owns the PhysX actor.
+     * @param {boolean} isTrigger - `true` if the shape is a trigger volume.
+     * @returns {{offsetChanged: boolean, scaleChanged: boolean}}
+     */
+    colliderChanges(node, actorNode, isTrigger) {
+        const offset =
+            PhysicsUtils.transformBelow(actorNode, node) ??
+            mat4.multiply(mat4.create(), actorNode.inverseWorldTransform, node.worldTransform);
+        const scales = PhysicsUtils.scaleChain(node);
+        let byKind = this.colliderSync.get(node);
+        if (byKind === undefined) {
+            byKind = new Map();
+            this.colliderSync.set(node, byKind);
+        }
+        const previous = byKind.get(isTrigger);
+        byKind.set(isTrigger, { offset, scales });
+        if (previous === undefined) {
+            return { offsetChanged: false, scaleChanged: false };
+        }
+        const scaleChanged =
+            previous.scales.length !== scales.length ||
+            previous.scales.some((value, index) => value !== scales[index]);
+        return {
+            offsetChanged: scaleChanged || !mat4.exactEquals(previous.offset, offset),
+            scaleChanged
+        };
+    }
+
+    /**
      * Updates the geometry and/or local pose of a collider shape attached to an actor.
      * Handles scale changes for convex/triangle mesh geometries and recreates simple
      * shapes when their defining properties have changed.
@@ -923,20 +942,10 @@ class NvidiaPhysicsInterface extends PhysicsInterface {
      * @param {object} collider - The glTF collider descriptor for the node.
      * @param {object} actorNode - The node that owns the PhysX actor.
      * @param {Float32Array} worldTransform - The 4x4 world transform of the collider node.
-     * @param {boolean} offsetChanged - `true` if the shape's local pose must be recomputed.
-     * @param {boolean} scaleChanged - `true` if the geometry scale must be updated.
      * @param {boolean} isTrigger - `true` if the shape is a trigger volume.
      */
-    updateCollider(
-        gltf,
-        node,
-        collider,
-        actorNode,
-        worldTransform,
-        offsetChanged,
-        scaleChanged,
-        isTrigger
-    ) {
+    updateCollider(gltf, node, collider, actorNode, worldTransform, isTrigger) {
+        const { offsetChanged, scaleChanged } = this.colliderChanges(node, actorNode, isTrigger);
         const result = this.nodeToActor.get(actorNode);
         const actor = result?.actor;
         const currentShape = result?.pxShapeMap.get(node);
@@ -1071,6 +1080,36 @@ class NvidiaPhysicsInterface extends PhysicsInterface {
     }
 
     /**
+     * Whether the frame of one side of a joint moved relative to the actor it is
+     * attached to, by comparing the local transforms between that actor and the
+     * attachment node (or, with no actor, the node's world transform) with the ones
+     * recorded last time for this joint side. The first call records and reports no
+     * change, since the joint was just created from them.
+     *
+     * @param {object} jointNode - The node that declares the joint.
+     * @param {string} side - "A" for the joint node's side, "B" for the connected node's.
+     * @param {object} node - The attachment node of that side.
+     * @returns {boolean}
+     */
+    jointFrameChanged(jointNode, side, node) {
+        let actorNode = node;
+        while (actorNode !== undefined && !this.nodeToActor.has(actorNode)) {
+            actorNode = actorNode.parentNode;
+        }
+        const frame =
+            (actorNode !== undefined && PhysicsUtils.transformBelow(actorNode, node)) ||
+            mat4.clone(node.worldTransform);
+        let sides = this.jointSync.get(jointNode);
+        if (sides === undefined) {
+            sides = new Map();
+            this.jointSync.set(jointNode, sides);
+        }
+        const previous = sides.get(side);
+        sides.set(side, frame);
+        return previous !== undefined && !mat4.exactEquals(previous, frame);
+    }
+
+    /**
      * Propagates dirty joint-property changes (collision flag, limits, drives) from
      * the glTF joint extension to the corresponding PhysX D6 joint constraints.
      *
@@ -1099,8 +1138,8 @@ class NvidiaPhysicsInterface extends PhysicsInterface {
             return;
         }
 
-        const hasJointSpaceChangedA = PhysicsUtils.hasJointSpaceChanged(jointNode);
-        const hasJointSpaceChangedB = PhysicsUtils.hasJointSpaceChanged(connectedNode);
+        const hasJointSpaceChangedA = this.jointFrameChanged(jointNode, "A", jointNode);
+        const hasJointSpaceChangedB = this.jointFrameChanged(jointNode, "B", connectedNode);
 
         for (let i = 0; i < simplifiedJoints.length; i++) {
             const pxJoint = pxJoints[i];
@@ -2016,8 +2055,6 @@ class NvidiaPhysicsInterface extends PhysicsInterface {
             collider,
             actorNode,
             worldTransform,
-            offsetChanged,
-            scaleChanged,
             isTrigger,
             noMeshShapes,
             shapeFlags,
@@ -2104,8 +2141,6 @@ class NvidiaPhysicsInterface extends PhysicsInterface {
                 collider,
                 node,
                 worldTransform,
-                undefined,
-                undefined,
                 false,
                 noMeshShapes,
                 shapeFlags,
@@ -2119,8 +2154,6 @@ class NvidiaPhysicsInterface extends PhysicsInterface {
                     collider,
                     node,
                     worldTransform,
-                    undefined,
-                    undefined,
                     true,
                     true,
                     shapeFlags,
@@ -2135,8 +2168,6 @@ class NvidiaPhysicsInterface extends PhysicsInterface {
                 collider,
                 node,
                 worldTransform,
-                undefined,
-                undefined,
                 true,
                 true,
                 shapeFlags,
@@ -2147,16 +2178,11 @@ class NvidiaPhysicsInterface extends PhysicsInterface {
         if (type !== "trigger") {
             for (const childIndex of node.children) {
                 const childNode = gltf.nodes[childIndex];
-                PhysicsUtils.recurseCollider(
-                    gltf,
-                    childNode,
-                    undefined,
-                    node,
-                    node.dirtyScale,
-                    node.dirtyScale,
-                    createAndAddShape,
-                    [noMeshShapes, shapeFlags, triggerFlags]
-                );
+                PhysicsUtils.recurseCollider(gltf, childNode, undefined, node, createAndAddShape, [
+                    noMeshShapes,
+                    shapeFlags,
+                    triggerFlags
+                ]);
             }
         }
 
@@ -2197,10 +2223,11 @@ class NvidiaPhysicsInterface extends PhysicsInterface {
             currentNode = currentNode.parentNode;
         }
 
-        const nodeWorldRot = node.worldQuaternion;
+        // A copy: the node's own world rotation must not be changed here.
+        const nodeWorldRot = quat.clone(node.worldQuaternion);
         const localPhysXRot = referencedJoint?.localRotation;
         if (localPhysXRot !== undefined) {
-            quat.multiply(nodeWorldRot, node.worldQuaternion, localPhysXRot);
+            quat.multiply(nodeWorldRot, nodeWorldRot, localPhysXRot);
         }
 
         if (currentNode === undefined) {
