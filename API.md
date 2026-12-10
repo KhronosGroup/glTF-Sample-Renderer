@@ -1484,6 +1484,7 @@ that are then used to display the loaded data with GltfView
     * [.loadGltf(gltfFile, [externalFiles], allowResourceAbsolutePath)](#ResourceLoader+loadGltf) ⇒ <code>Promise</code>
     * [.buildDocument()](#ResourceLoader+buildDocument)
     * [.loadThumbnail(gltfFile, [externalFiles])](#ResourceLoader+loadThumbnail) ⇒ <code>Promise.&lt;(Object\|undefined)&gt;</code>
+    * [.exportGlb(gltfFile, [externalFiles])](#ResourceLoader+exportGlb) ⇒ <code>Promise.&lt;Uint8Array&gt;</code>
     * [.loadEnvironment(environmentFile, [lutFiles])](#ResourceLoader+loadEnvironment) ⇒ <code>Promise</code>
     * [.initKtxLib([externalKtxLib])](#ResourceLoader+initKtxLib)
     * [.initDracoLib([externalDracoLib])](#ResourceLoader+initDracoLib) ⇒ <code>Promise</code>
@@ -1537,6 +1538,22 @@ building a glTF document or touching WebGL. Use it to preview an asset cheaply.
 | Param | Type | Description |
 | --- | --- | --- |
 | gltfFile | <code>String</code> \| <code>ArrayBuffer</code> \| <code>File</code> \| <code>Array</code> | the .gltf or .glb file |
+| [externalFiles] | <code>Array.&lt;File&gt;</code> | files accompanying a dropped asset |
+
+<a name="ResourceLoader+exportGlb"></a>
+
+### resourceLoader.exportGlb(gltfFile, [externalFiles]) ⇒ <code>Promise.&lt;Uint8Array&gt;</code>
+exportGlb packs an asset and every file it references into a single GLB, reading
+the source again rather than the loaded document. External assets are packed
+recursively and embedded. glTF 2.1 assets are written as GLB version 3, glTF 2.0
+assets as GLB version 2.
+
+**Kind**: instance method of [<code>ResourceLoader</code>](#ResourceLoader)  
+**Returns**: <code>Promise.&lt;Uint8Array&gt;</code> - the GLB file  
+
+| Param | Type | Description |
+| --- | --- | --- |
+| gltfFile | <code>String</code> \| <code>ArrayBuffer</code> \| <code>File</code> \| <code>Array</code> | the .gltf or .glb file, in   the same form as passed to loadGltf |
 | [externalFiles] | <code>Array.&lt;File&gt;</code> | files accompanying a dropped asset |
 
 <a name="ResourceLoader+loadEnvironment"></a>

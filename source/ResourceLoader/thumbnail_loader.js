@@ -149,4 +149,4 @@ async function loadThumbnail(source, droppedFiles = undefined) {
     return { url: URL.createObjectURL(new Blob([bytes], { type: mimeType })), mimeType };
 }
 
-export { loadThumbnail };
+export { loadThumbnail, normalizeSource };

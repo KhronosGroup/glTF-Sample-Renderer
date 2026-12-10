@@ -21,6 +21,7 @@ import { FileResolver } from "./file_resolver.js";
 import { ExternalAssetLoader } from "./external_asset_loader.js";
 import { instantiateExternalAssets, hasInstancedAnimations } from "../gltf/clone_document.js";
 import { loadThumbnail } from "./thumbnail_loader.js";
+import { exportGlb } from "./glb_exporter.js";
 
 /**
  * ResourceLoader can be used to load resources for the GltfState
@@ -177,6 +178,20 @@ class ResourceLoader {
      */
     async loadThumbnail(gltfFile, externalFiles = undefined) {
         return loadThumbnail(gltfFile, externalFiles);
+    }
+
+    /**
+     * exportGlb packs an asset and every file it references into a single GLB, reading
+     * the source again rather than the loaded document. External assets are packed
+     * recursively and embedded. glTF 2.1 assets are written as GLB version 3, glTF 2.0
+     * assets as GLB version 2.
+     * @param {(String | ArrayBuffer | File | Array)} gltfFile the .gltf or .glb file, in
+     *   the same form as passed to loadGltf
+     * @param {File[]} [externalFiles] files accompanying a dropped asset
+     * @returns {Promise<Uint8Array>} the GLB file
+     */
+    async exportGlb(gltfFile, externalFiles = undefined) {
+        return exportGlb(gltfFile, externalFiles);
     }
 
     /**
