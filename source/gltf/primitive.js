@@ -382,16 +382,16 @@ class gltfPrimitive extends GltfObject {
         this.assignIndexedAttributeSlots();
 
         // Generate tangents with Mikktspace which needs normals and texcoords as inputs for triangles
-        const primaryTexCoord = this.primaryTexCoordAttribute();
+        const tangentTexCoord = this.tangentTexCoordAttribute(gltf);
         if (
             this.attributes.TANGENT === undefined &&
             this.attributes.NORMAL !== undefined &&
-            primaryTexCoord !== undefined &&
+            tangentTexCoord !== undefined &&
             this.mode > 3
         ) {
-            const tangentHash = `${this.indices}_${this.attributes.POSITION}_${this.attributes.NORMAL}_${this.attributes[primaryTexCoord]}`;
+            const tangentHash = `${this.indices}_${this.attributes.POSITION}_${this.attributes.NORMAL}_${this.attributes[tangentTexCoord]}`;
             this.unweld(gltf);
-            this.generateTangents(gltf, tangentHash, primaryTexCoord);
+            this.generateTangents(gltf, tangentHash, tangentTexCoord);
         }
 
         // VERTEX ATTRIBUTES
@@ -1480,6 +1480,27 @@ class gltfPrimitive extends GltfObject {
             }
         }
         return undefined;
+    }
+
+    /**
+     * The texture coordinates missing tangents are generated from. The spec calls for
+     * "the texture coordinates associated with the normal texture", which may be any
+     * set, including one chosen by KHR_texture_transform. Without a normal texture, or
+     * when the primitive lacks that set, the primary set is used.
+     */
+    tangentTexCoordAttribute(gltf) {
+        const normalTexture = gltf.materials?.[this.material]?.normalTexture;
+        if (normalTexture !== undefined) {
+            const set =
+                normalTexture.extensions?.KHR_texture_transform?.texCoord ??
+                normalTexture.texCoord ??
+                0;
+            const semantic = `TEXCOORD_${set}`;
+            if (this.attributes[semantic] !== undefined) {
+                return semantic;
+            }
+        }
+        return this.primaryTexCoordAttribute();
     }
 
     /**

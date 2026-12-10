@@ -134,9 +134,7 @@ describe("texture coordinate debug channels", () => {
         for (let set = 0; set <= gltfPrimitive.maxTexCoordSlots; set++) {
             attributes[`TEXCOORD_${set}`] = set + 1;
         }
-        const channels = textureCoordinateDebugOutputs(
-            documentWith(primitiveWith(attributes))
-        );
+        const channels = textureCoordinateDebugOutputs(documentWith(primitiveWith(attributes)));
 
         // Offering it would promise a view the shaders cannot produce.
         expect(channels).not.toContain(`Texture Coordinates ${gltfPrimitive.maxTexCoordSlots}`);
@@ -185,6 +183,45 @@ describe("primaryTexCoordAttribute", () => {
         const primitive = primitiveWith({ POSITION: 0, NORMAL: 1 });
 
         expect(primitive.primaryTexCoordAttribute()).toBeUndefined();
+    });
+});
+
+describe("tangentTexCoordAttribute", () => {
+    // The spec generates missing tangents from "the texture coordinates associated
+    // with the normal texture", not from whichever set happens to be first.
+    const gltfWithNormalTexture = (normalTexture) => ({ materials: [{ normalTexture }] });
+    const primitiveWithMaterial = (attributes) => {
+        const primitive = primitiveWith(attributes);
+        primitive.material = 0;
+        return primitive;
+    };
+    const attributes = { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2, TEXCOORD_1: 3 };
+
+    it("uses the normal texture's set", () => {
+        const gltf = gltfWithNormalTexture({ texCoord: 1 });
+
+        expect(primitiveWithMaterial(attributes).tangentTexCoordAttribute(gltf)).toBe("TEXCOORD_1");
+    });
+
+    it("uses the set chosen by KHR_texture_transform", () => {
+        const gltf = gltfWithNormalTexture({
+            texCoord: 0,
+            extensions: { KHR_texture_transform: { texCoord: 1 } }
+        });
+
+        expect(primitiveWithMaterial(attributes).tangentTexCoordAttribute(gltf)).toBe("TEXCOORD_1");
+    });
+
+    it("falls back to the primary set without a normal texture", () => {
+        const gltf = { materials: [{}] };
+
+        expect(primitiveWithMaterial(attributes).tangentTexCoordAttribute(gltf)).toBe("TEXCOORD_0");
+    });
+
+    it("falls back to the primary set when the primitive lacks the normal texture's set", () => {
+        const gltf = gltfWithNormalTexture({ texCoord: 5 });
+
+        expect(primitiveWithMaterial(attributes).tangentTexCoordAttribute(gltf)).toBe("TEXCOORD_0");
     });
 });
 
