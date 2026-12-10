@@ -147,6 +147,7 @@ NormalInfo getNormalInfo(vec3 v)
         (uv_dx.s * uv_dy.t - uv_dy.s * uv_dx.t);
 
     vec3 n, t, b, ng;
+    mat3 tbn;
 
     // Compute geometrical TBN:
 #ifdef HAS_NORMAL_VEC3
@@ -156,16 +157,24 @@ NormalInfo getNormalInfo(vec3 v)
     t = normalize(v_TBN[0]);
     b = normalize(v_TBN[1]);
     ng = normalize(v_TBN[2]);
+    // MikkTSpace, which glTF prescribes for tangents, requires normal maps to be
+    // decoded with the interpolated basis as it is, without normalizing each vector:
+    // normalize(ntex.x * T + ntex.y * B + ntex.z * N). Baking tools encode against
+    // exactly that, and normalizing the vectors separately skews the result wherever
+    // vertex normals diverge across a face, such as on smooth-shaded edges.
+    tbn = v_TBN;
 #else
     // Normals are either present as vertex attributes or approximated.
     ng = normalize(v_Normal);
     t = normalize(t_ - ng * dot(ng, t_));
     b = cross(ng, t);
+    tbn = mat3(t, b, ng);
 #endif
 #else
     ng = normalize(cross(dFdx(v_Position), dFdy(v_Position)));
     t = normalize(t_ - ng * dot(ng, t_));
     b = cross(ng, t);
+    tbn = mat3(t, b, ng);
 #endif
 
 #ifndef NOT_TRIANGLE
@@ -175,6 +184,7 @@ NormalInfo getNormalInfo(vec3 v)
         t *= -1.0;
         b *= -1.0;
         ng *= -1.0;
+        tbn *= -1.0;
     }
 #endif
 
@@ -185,12 +195,13 @@ NormalInfo getNormalInfo(vec3 v)
     info.ntex = texture(u_NormalSampler, UV).rgb * 2.0 - vec3(1.0);
     info.ntex *= vec3(u_NormalScale, u_NormalScale, 1.0);
     info.ntex = normalize(info.ntex);
-    info.n = normalize(mat3(t, b, ng) * info.ntex);
+    info.n = normalize(tbn * info.ntex);
 #else
     info.n = ng;
 #endif
     info.t = t;
     info.b = b;
+    info.tbn = tbn;
 
 #if DEBUG == DEBUG_TANGENT_W
     // only run this if debug channel is enabled
@@ -206,7 +217,7 @@ vec3 getClearcoatNormal(NormalInfo normalInfo)
 #ifdef HAS_CLEARCOAT_NORMAL_MAP
     vec3 n = texture(u_ClearcoatNormalSampler, getClearcoatNormalUV()).rgb * 2.0 - vec3(1.0);
     n *= vec3(u_ClearcoatNormalScale, u_ClearcoatNormalScale, 1.0);
-    n = mat3(normalInfo.t, normalInfo.b, normalInfo.ng) * normalize(n);
+    n = normalize(normalInfo.tbn * normalize(n));
     return n;
 #else
     return normalInfo.ng;

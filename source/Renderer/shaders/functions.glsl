@@ -42,6 +42,7 @@ struct NormalInfo {
     vec3 b;    // Geometry bitangent
     vec3 n;    // Shading normal
     vec3 ntex; // Normal from texture, scaling is accounted for.
+    mat3 tbn;  // Basis that tangent-space normal maps are decoded with, see getNormalInfo.
 #if DEBUG == DEBUG_TANGENT_W
     float tangentWSign; // W component of the tangent attribute, used to determine handedness of TBN matrix
 #endif
