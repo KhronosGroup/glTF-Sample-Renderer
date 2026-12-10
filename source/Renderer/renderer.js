@@ -732,6 +732,11 @@ class gltfRenderer {
         this.hoverDrawables = newNodes.hoverableNodes
             .filter((node) => node.mesh !== undefined)
             .reduce((accumulator, node) => accumulator.concat(primitivesOf(node)), []);
+        // The nodes a pick can return. Hidden nodes are pickable too, so this is not
+        // the same as the drawn nodes.
+        this.pickableNodes = [
+            ...new Set([...newNodes.selectableNodes, ...newNodes.hoverableNodes])
+        ];
 
         // check if nodes have changed since previous frame to avoid unnecessary updates
         if (
@@ -969,8 +974,9 @@ class gltfRenderer {
         this.updateClippingPlanes(state);
 
         // Update skins. this.nodes spans the whole tree of external assets, where
-        // state.gltf would only be the root document.
-        for (const node of this.nodes) {
+        // state.gltf would only be the root document. Hidden pickable nodes are
+        // drawn in the picking passes, so their skins are kept current too.
+        for (const node of new Set([...this.nodes, ...(this.pickableNodes ?? [])])) {
             if (node.mesh !== undefined && node.skin !== undefined) {
                 this.updateSkin(state, node);
             }
@@ -1518,9 +1524,9 @@ class gltfRenderer {
         return values;
     }
 
-    // The node drawn with the given picking ID, if any.
+    // The pickable node with the given picking ID, if any.
     nodeWithPickingColor(pickingColor) {
-        return this.nodes.find((node) => node.pickingColor === pickingColor);
+        return this.pickableNodes?.find((node) => node.pickingColor === pickingColor);
     }
 
     /**

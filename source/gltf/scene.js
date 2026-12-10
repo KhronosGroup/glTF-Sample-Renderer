@@ -125,12 +125,11 @@ class gltfScene extends GltfObject {
                 !enabledExtensions.KHR_node_selectability ||
                 (node.extensions?.KHR_node_selectability?.selectable !== false && selectable)
             ) {
-                // Invisible nodes are rendered out of the picking pass, so a hidden
-                // node must not stay selectable: it would never resolve in the
-                // picking lookup and would steal clicks from visible geometry.
-                if (isVisible) {
-                    selectableNodes.push(node);
-                }
+                // Visibility does not affect selectability (KHR_node_visibility), so
+                // hidden nodes are picked too: the selection ray applies to the first
+                // selectable object "regardless of the opacity, visibility, or
+                // appearance" (KHR_node_selectability).
+                selectableNodes.push(node);
             } else {
                 selectable = false;
             }
@@ -138,9 +137,8 @@ class gltfScene extends GltfObject {
                 !enabledExtensions.KHR_node_hoverability ||
                 (node.extensions?.KHR_node_hoverability?.hoverable !== false && hoverable)
             ) {
-                if (isVisible) {
-                    hoverableNodes.push(node);
-                }
+                // Likewise for hovering (KHR_node_hoverability).
+                hoverableNodes.push(node);
             } else {
                 hoverable = false;
             }
