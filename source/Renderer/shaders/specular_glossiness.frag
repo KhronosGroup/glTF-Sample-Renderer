@@ -111,11 +111,10 @@ void main()
         vec3 l = normalize(pointToLight);   // Direction from surface point to light
         vec3 h = normalize(l + v);          // Direction of the vector between l and v, called halfway vector
         float NdotL = clampedDot(n, l);
-        float NdotV = clampedDot(n, v);
         float NdotH = clampedDot(n, h);
         float VdotH = clampedDot(v, h);
 
-        vec3 dielectric_fresnel = F_Schlick(materialInfo.f0_dielectric, materialInfo.f90_dielectric, abs(VdotH));
+        vec3 dielectric_fresnel = F_Schlick(materialInfo.f0_dielectric, materialInfo.f90_dielectric, VdotH);
         
         vec3 lightIntensity = getLighIntensity(light, pointToLight);
         

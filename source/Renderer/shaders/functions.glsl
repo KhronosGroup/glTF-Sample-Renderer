@@ -49,6 +49,8 @@ struct NormalInfo {
 };
 
 
+// Returns dot(x, y) clamped to [0, 1]. Results need no further abs() or clamp().
+// Do not use for dot products whose sign matters, such as tangent-space terms.
 float clampedDot(vec3 x, vec3 y)
 {
     return clamp(dot(x, y), 0.0, 1.0);

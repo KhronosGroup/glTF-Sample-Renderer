@@ -232,12 +232,8 @@ void main()
     vec3 v = normalize(u_Camera - v_Position);
     NormalInfo normalInfo = getNormalInfo(v);
     vec3 n = normalInfo.n;
-    vec3 t = normalInfo.t;
-    vec3 b = normalInfo.b;
 
     float NdotV = clampedDot(n, v);
-    float TdotV = clampedDot(t, v);
-    float BdotV = clampedDot(b, v);
 
     MaterialInfo materialInfo;
     materialInfo.baseColor = baseColor.rgb;
@@ -496,13 +492,11 @@ void main()
         float hLen = length(h);
         h = hLen > 1e-5 ? h / hLen : n;
         float NdotL = clampedDot(n, l);
-        float NdotV = clampedDot(n, v);
         float NdotH = clampedDot(n, h);
-        float LdotH = clampedDot(l, h);
         float VdotH = clampedDot(v, h);
 
-        vec3 dielectric_fresnel = F_Schlick(materialInfo.f0_dielectric * materialInfo.specularWeight, materialInfo.f90_dielectric, abs(VdotH));
-        vec3 metal_fresnel = F_Schlick(baseColor.rgb, vec3(1.0), abs(VdotH));
+        vec3 dielectric_fresnel = F_Schlick(materialInfo.f0_dielectric * materialInfo.specularWeight, materialInfo.f90_dielectric, VdotH);
+        vec3 metal_fresnel = F_Schlick(baseColor.rgb, vec3(1.0), VdotH);
         
         vec3 lightIntensity = getLighIntensity(light, pointToLight);
         
@@ -596,8 +590,8 @@ void main()
         float NdotH_retro = clampedDot(n, h_retro);
         float VdotH_retro = clampedDot(v_retro, h_retro);
 
-        vec3 dielectric_fresnel_retro = F_Schlick(materialInfo.f0_dielectric * materialInfo.specularWeight, materialInfo.f90_dielectric, abs(VdotH_retro));
-        vec3 metal_fresnel_retro = F_Schlick(baseColor.rgb, vec3(1.0), abs(VdotH_retro));
+        vec3 dielectric_fresnel_retro = F_Schlick(materialInfo.f0_dielectric * materialInfo.specularWeight, materialInfo.f90_dielectric, VdotH_retro);
+        vec3 metal_fresnel_retro = F_Schlick(baseColor.rgb, vec3(1.0), VdotH_retro);
 
 #ifdef MATERIAL_ANISOTROPY
         vec3 l_specular_retro = intensity * NdotL * BRDF_specularGGXAnisotropy(materialInfo.alphaRoughness, materialInfo.anisotropyStrength, n, v_retro, l, h_retro, materialInfo.anisotropicT, materialInfo.anisotropicB);
@@ -617,8 +611,7 @@ void main()
 #endif
 
 #ifdef MATERIAL_CLEARCOAT
-        l_clearcoat_brdf = intensity * getPunctualRadianceClearCoat(materialInfo.clearcoatNormal, v, l, h, VdotH,
-            materialInfo.clearcoatF0, materialInfo.clearcoatF90, materialInfo.clearcoatRoughness);
+        l_clearcoat_brdf = intensity * getPunctualRadianceClearCoat(materialInfo.clearcoatNormal, v, l, h, materialInfo.clearcoatRoughness);
 #endif
 
 #ifdef MATERIAL_SHEEN

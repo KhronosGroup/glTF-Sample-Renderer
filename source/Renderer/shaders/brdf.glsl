@@ -112,7 +112,7 @@ float lambdaSheenNumericHelper(float x, float alphaG)
 
 float lambdaSheen(float cosTheta, float alphaG)
 {
-    if (abs(cosTheta) < 0.5)
+    if (cosTheta < 0.5)
     {
         return exp(lambdaSheenNumericHelper(cosTheta, alphaG));
     }

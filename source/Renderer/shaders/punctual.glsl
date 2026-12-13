@@ -105,7 +105,7 @@ vec3 getPunctualRadianceTransmission(vec3 normal, vec3 view, vec3 pointToLight, 
 }
 
 
-vec3 getPunctualRadianceClearCoat(vec3 clearcoatNormal, vec3 v, vec3 l, vec3 h, float VdotH, vec3 f0, vec3 f90, float clearcoatRoughness)
+vec3 getPunctualRadianceClearCoat(vec3 clearcoatNormal, vec3 v, vec3 l, vec3 h, float clearcoatRoughness)
 {
     float NdotL = clampedDot(clearcoatNormal, l);
     float NdotV = clampedDot(clearcoatNormal, v);

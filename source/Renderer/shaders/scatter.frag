@@ -25,12 +25,8 @@ void main()
     vec3 v = normalize(u_Camera - v_Position);
     NormalInfo normalInfo = getNormalInfo(v);
     vec3 n = normalInfo.n;
-    vec3 t = normalInfo.t;
-    vec3 b = normalInfo.b;
 
     float NdotV = clampedDot(n, v);
-    float TdotV = clampedDot(t, v);
-    float BdotV = clampedDot(b, v);
 
     MaterialInfo materialInfo;
     materialInfo.baseColor = baseColor.rgb;
@@ -120,12 +116,10 @@ void main()
         vec3 l = normalize(pointToLight);   // Direction from surface point to light
         vec3 h = normalize(l + v);          // Direction of the vector between l and v, called halfway vector
         float NdotL = clampedDot(n, l);
-        float NdotV = clampedDot(n, v);
         float NdotH = clampedDot(n, h);
-        float LdotH = clampedDot(l, h);
         float VdotH = clampedDot(v, h);
 
-        vec3 dielectric_fresnel = F_Schlick(materialInfo.f0_dielectric * materialInfo.specularWeight, materialInfo.f90_dielectric, abs(VdotH));
+        vec3 dielectric_fresnel = F_Schlick(materialInfo.f0_dielectric * materialInfo.specularWeight, materialInfo.f90_dielectric, VdotH);
         
         vec3 lightIntensity = getLighIntensity(light, pointToLight);
         
