@@ -466,3 +466,26 @@ float albedoSheenScalingLUT(float NdotV, float sheenRoughnessFactor)
 {
     return texture(u_SheenELUT, vec2(NdotV, sheenRoughnessFactor)).r;
 }
+
+
+#ifdef TRANSMISSION_BACKFACE
+vec4 sampleBackface(sampler2D colors, vec3 worldPosition)
+{
+    vec4 ndc = u_ProjectionMatrix * u_ViewMatrix * vec4(worldPosition, 1.0);
+    return texture(colors, ndc.xy / ndc.w * 0.5 + 0.5);
+}
+
+// Color of the back face where light leaves the volume, read at the screen position of
+// the estimated exit point. The estimate comes from the thickness and can miss the mesh;
+// the back face straight behind the surface point is used then. Pixels without a back
+// face read as white and so do not tint.
+vec3 getBackfaceColor(sampler2D colors, vec3 surfacePosition, vec3 exitPosition)
+{
+    vec4 color = sampleBackface(colors, exitPosition);
+    if (color.a < 1.0)
+    {
+        color = mix(sampleBackface(colors, surfacePosition), color, color.a);
+    }
+    return color.rgb + (1.0 - color.a);
+}
+#endif
