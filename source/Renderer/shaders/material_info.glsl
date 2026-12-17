@@ -128,23 +128,37 @@ struct MaterialInfo
 };
 
 
+// Tangent frame around ng for meshes without tangents, from the directions of
+// dP/du and dP/dv. glTF's v axis runs down the image while normal maps store +y up
+// it, so the bitangent follows -dP/dv; mirrored UVs flip it. When the UVs give no
+// usable tangent, any frame around ng is as good as another.
+void getDerivativeTangentFrame(vec3 ng, vec3 dPdu, vec3 dPdv, out vec3 t, out vec3 b)
+{
+    t = dPdu - ng * dot(ng, dPdu);
+    if (dot(t, t) <= 1e-6 * dot(dPdu, dPdu)) {
+        t = cross(ng, abs(ng.x) < 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0));
+    }
+    t = normalize(t);
+    b = cross(ng, t);
+    if (dot(b, dPdv) > 0.0) {
+        b = -b;
+    }
+}
+
 // Get normal, tangent and bitangent vectors.
 NormalInfo getNormalInfo(vec3 v)
 {
     vec2 UV = getNormalUV();
+
+    // dP/du and dP/dv from screen-space derivatives. Only their directions are used,
+    // so dividing by the determinant of the UV derivatives reduces to taking its sign.
     vec2 uv_dx = dFdx(UV);
     vec2 uv_dy = dFdy(UV);
-
-    if (length(uv_dx) <= 1e-2) {
-      uv_dx = vec2(1.0, 0.0);
-    }
-
-    if (length(uv_dy) <= 1e-2) {
-      uv_dy = vec2(0.0, 1.0);
-    }
-
-    vec3 t_ = (uv_dy.t * dFdx(v_Position) - uv_dx.t * dFdy(v_Position)) /
-        (uv_dx.s * uv_dy.t - uv_dy.s * uv_dx.t);
+    vec3 pos_dx = dFdx(v_Position);
+    vec3 pos_dy = dFdy(v_Position);
+    float uvSign = sign(uv_dx.s * uv_dy.t - uv_dy.s * uv_dx.t);
+    vec3 dPdu = (uv_dy.t * pos_dx - uv_dx.t * pos_dy) * uvSign;
+    vec3 dPdv = (uv_dx.s * pos_dy - uv_dy.s * pos_dx) * uvSign;
 
     vec3 n, t, b, ng;
     mat3 tbn;
@@ -166,14 +180,12 @@ NormalInfo getNormalInfo(vec3 v)
 #else
     // Normals are either present as vertex attributes or approximated.
     ng = normalize(v_Normal);
-    t = normalize(t_ - ng * dot(ng, t_));
-    b = cross(ng, t);
+    getDerivativeTangentFrame(ng, dPdu, dPdv, t, b);
     tbn = mat3(t, b, ng);
 #endif
 #else
-    ng = normalize(cross(dFdx(v_Position), dFdy(v_Position)));
-    t = normalize(t_ - ng * dot(ng, t_));
-    b = cross(ng, t);
+    ng = normalize(cross(pos_dx, pos_dy));
+    getDerivativeTangentFrame(ng, dPdu, dPdv, t, b);
     tbn = mat3(t, b, ng);
 #endif
 
