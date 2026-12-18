@@ -1472,14 +1472,14 @@ class NvidiaPhysicsInterface extends PhysicsInterface {
 
     /**
      * Extracts the cooked convex hull of a `PxConvexMesh` as plain indexed geometry
-     * in the input mesh's space. PhysX stores the hull with the `eSHIFT_VERTICES`
-     * offset applied, so the input AABB centre is added back before returning.
+     * in the input mesh's space. `eSHIFT_VERTICES` only centres the vertices while
+     * the hull is being computed. PhysX moves the finished hull back, so its
+     * vertices must be used as they are.
      *
      * @param {object} convexMesh - The cooked `PxConvexMesh`.
-     * @param {Float32Array} inputVertices - The vertices the hull was cooked from.
      * @returns {{ positions: Float32Array, triIndices: Uint16Array, version: number }|undefined}
      */
-    extractConvexHull(convexMesh, inputVertices) {
+    extractConvexHull(convexMesh) {
         const nbVertices = convexMesh.getNbVertices();
         const nbPolygons = convexMesh.getNbPolygons();
         if (nbVertices === 0 || nbPolygons === 0) {
@@ -1524,34 +1524,6 @@ class NvidiaPhysicsInterface extends PhysicsInterface {
             }
         }
         this.PhysX.destroy(polygon);
-
-        // Undo the eSHIFT_VERTICES offset: the hull was centred on the input
-        // AABB centre, so translate it back into the mesh's local space.
-        let minX = Infinity;
-        let minY = Infinity;
-        let minZ = Infinity;
-        let maxX = -Infinity;
-        let maxY = -Infinity;
-        let maxZ = -Infinity;
-        for (let i = 0; i < inputVertices.length; i += 3) {
-            const x = inputVertices[i];
-            const y = inputVertices[i + 1];
-            const z = inputVertices[i + 2];
-            if (x < minX) minX = x;
-            if (y < minY) minY = y;
-            if (z < minZ) minZ = z;
-            if (x > maxX) maxX = x;
-            if (y > maxY) maxY = y;
-            if (z > maxZ) maxZ = z;
-        }
-        const shiftX = (minX + maxX) / 2;
-        const shiftY = (minY + maxY) / 2;
-        const shiftZ = (minZ + maxZ) / 2;
-        for (let i = 0; i < nbVertices; i++) {
-            positions[i * 3] += shiftX;
-            positions[i * 3 + 1] += shiftY;
-            positions[i * 3 + 2] += shiftZ;
-        }
 
         return {
             positions,
@@ -1675,10 +1647,7 @@ class NvidiaPhysicsInterface extends PhysicsInterface {
         const geometry = this.createConvexPxMesh(result.vertices, scale, scaleAxis);
         if (geometry !== undefined) {
             try {
-                geometry.debugConvexHull = this.extractConvexHull(
-                    geometry.convexMesh,
-                    result.vertices
-                );
+                geometry.debugConvexHull = this.extractConvexHull(geometry.convexMesh);
             } catch (error) {
                 // Hull extraction is only for the debug overlay; a failure must not
                 // take the collider down with it.
