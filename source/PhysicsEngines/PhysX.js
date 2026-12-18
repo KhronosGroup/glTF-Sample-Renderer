@@ -1553,12 +1553,14 @@ class NvidiaPhysicsInterface extends PhysicsInterface {
 
         for (const primitive of mesh.primitives) {
             const positionAccessor = gltf.accessors[primitive.attributes.POSITION];
-            const positionData = positionAccessor.getNormalizedDeinterlacedView(gltf);
+            let positionData = positionAccessor.getNormalizedDeinterlacedView(gltf);
 
             if (primitive.targets !== undefined) {
                 let morphWeights = mesh.weights;
                 if (morphWeights !== undefined) {
-                    // Calculate morphed vertex positions on CPU
+                    // Calculate morphed vertex positions on CPU, in a copy: the accessor
+                    // caches its view and shares it with every other user of the mesh.
+                    positionData = new Float32Array(positionData);
                     const morphPositionData = [];
                     for (const target of primitive.targets) {
                         if (target.POSITION !== undefined) {
