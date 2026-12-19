@@ -77,10 +77,6 @@ out vec4 v_Color;
 in mat4 a_instance_model_matrix;
 #endif
 
-#ifdef HAS_VERT_NORMAL_UV_TRANSFORM
-uniform mat3 u_vertNormalUVTransform;
-#endif
-
 vec4 getPosition()
 {
     vec4 pos = vec4(a_position, 1.0);
@@ -164,19 +160,6 @@ void main()
     vec3 bitangentW = cross(normalW, tangentW) * a_tangent.w;
 #if DEBUG_VERT == DEBUG_VERT_TANGENT_W
     v_TangentWSign = a_tangent.w;
-#endif
-#ifdef HAS_VERT_NORMAL_UV_TRANSFORM
-    // The normal map's axes follow the transformed UVs, so turn the tangent within the
-    // surface by the inverse of the UV transform's linear part. Only its direction matters,
-    // so dividing by the determinant reduces to its sign; mirrored UVs flip the bitangent.
-    // The bitangent points along -dP/dv, which flips the sign of the off-diagonal term.
-    mat2 uvLinear = mat2(u_vertNormalUVTransform);
-    float uvDeterminant = determinant(uvLinear);
-    if (uvDeterminant != 0.0) {
-        float uvSign = sign(uvDeterminant);
-        tangentW = uvSign * (uvLinear[1][1] * normalize(tangentW) + uvLinear[0][1] * normalize(bitangentW));
-        bitangentW = cross(normalW, tangentW) * a_tangent.w * uvSign;
-    }
 #endif
 
     bitangentW = normalize(bitangentW);

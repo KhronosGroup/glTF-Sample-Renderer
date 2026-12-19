@@ -145,65 +145,78 @@ void getDerivativeTangentFrame(vec3 ng, vec3 dPdu, vec3 dPdv, out vec3 t, out ve
     }
 }
 
-// Get normal, tangent and bitangent vectors.
-NormalInfo getNormalInfo(vec3 v)
+// Tangent frame for decoding a normal map sampled at uv. uvTransform is the texture's
+// KHR_texture_transform matrix, so every normal map gets a frame that follows its own UVs.
+mat3 getTangentFrame(vec2 uv, mat3 uvTransform)
 {
-    vec2 UV = getNormalUV();
-
-    // dP/du and dP/dv from screen-space derivatives. Only their directions are used,
-    // so dividing by the determinant of the UV derivatives reduces to taking its sign.
-    vec2 uv_dx = dFdx(UV);
-    vec2 uv_dy = dFdy(UV);
-    vec3 pos_dx = dFdx(v_Position);
-    vec3 pos_dy = dFdy(v_Position);
-    float uvSign = sign(uv_dx.s * uv_dy.t - uv_dy.s * uv_dx.t);
-    vec3 dPdu = (uv_dy.t * pos_dx - uv_dx.t * pos_dy) * uvSign;
-    vec3 dPdv = (uv_dx.s * pos_dy - uv_dy.s * pos_dx) * uvSign;
-
-    vec3 n, t, b, ng;
     mat3 tbn;
 
-    // Compute geometrical TBN:
-#ifdef HAS_NORMAL_VEC3
-#ifdef HAS_TANGENT_VEC4
+#if defined(HAS_NORMAL_VEC3) && defined(HAS_TANGENT_VEC4)
     // MikkTSpace, which glTF prescribes for tangents, requires normal maps to be
     // decoded with the interpolated basis as it is, without normalizing each vector:
     // normalize(ntex.x * T + ntex.y * B + ntex.z * N). Baking tools encode against
     // exactly that, and normalizing the vectors separately skews the result wherever
     // vertex normals diverge across a face, such as on smooth-shaded edges.
     tbn = v_TBN;
+
+    // Turn the tangent within the surface by the inverse of the UV transform's linear
+    // part. Only its direction matters, so dividing by the determinant reduces to its
+    // sign. The bitangent points along -dP/dv, hence the sign of the second term.
+    float uvDeterminant = determinant(mat2(uvTransform));
+    if (uvDeterminant != 0.0) {
+        vec2 turn = sign(uvDeterminant) * normalize(vec2(uvTransform[1][1], uvTransform[0][1]));
+        tbn[0] = turn.x * v_TBN[0] + turn.y * v_TBN[1];
+    }
+
     // MikkTSpace leaves open whether the bitangent is computed per vertex or per pixel,
     // but baker and renderer must agree. Compute it per pixel, as Blender does. The
-    // interpolated per-vertex bitangent only supplies the handedness.
-    tbn[1] = cross(v_TBN[2], v_TBN[0]);
-    if (dot(tbn[1], v_TBN[1]) < 0.0) {
+    // interpolated per-vertex bitangent only supplies the handedness, which mirrored
+    // UVs flip.
+    tbn[1] = cross(tbn[2], tbn[0]);
+    if ((dot(cross(v_TBN[2], v_TBN[0]), v_TBN[1]) < 0.0) != (uvDeterminant < 0.0)) {
         tbn[1] = -tbn[1];
     }
-    t = normalize(tbn[0]);
-    b = normalize(tbn[1]);
-    ng = normalize(tbn[2]);
 #else
+    // dP/du and dP/dv from screen-space derivatives. Only their directions are used,
+    // so dividing by the determinant of the UV derivatives reduces to taking its sign.
+    vec2 uv_dx = dFdx(uv);
+    vec2 uv_dy = dFdy(uv);
+    vec3 pos_dx = dFdx(v_Position);
+    vec3 pos_dy = dFdy(v_Position);
+    float uvSign = sign(uv_dx.s * uv_dy.t - uv_dy.s * uv_dx.t);
+    vec3 dPdu = (uv_dy.t * pos_dx - uv_dx.t * pos_dy) * uvSign;
+    vec3 dPdv = (uv_dx.s * pos_dy - uv_dy.s * pos_dx) * uvSign;
+
     // Normals are either present as vertex attributes or approximated.
-    ng = normalize(v_Normal);
-    getDerivativeTangentFrame(ng, dPdu, dPdv, t, b);
-    tbn = mat3(t, b, ng);
-#endif
+#ifdef HAS_NORMAL_VEC3
+    tbn[2] = normalize(v_Normal);
 #else
-    ng = normalize(cross(pos_dx, pos_dy));
-    getDerivativeTangentFrame(ng, dPdu, dPdv, t, b);
-    tbn = mat3(t, b, ng);
+    tbn[2] = normalize(cross(pos_dx, pos_dy));
+#endif
+    getDerivativeTangentFrame(tbn[2], dPdu, dPdv, tbn[0], tbn[1]);
 #endif
 
 #ifndef NOT_TRIANGLE
     // For a back-facing surface, the tangential basis vectors are negated.
     if (gl_FrontFacing == false)
     {
-        t *= -1.0;
-        b *= -1.0;
-        ng *= -1.0;
         tbn *= -1.0;
     }
 #endif
+
+    return tbn;
+}
+
+// Get normal, tangent and bitangent vectors.
+NormalInfo getNormalInfo(vec3 v)
+{
+    vec2 UV = getNormalUV();
+#ifdef HAS_NORMAL_UV_TRANSFORM
+    mat3 tbn = getTangentFrame(UV, u_NormalUVTransform);
+#else
+    mat3 tbn = getTangentFrame(UV, mat3(1.0));
+#endif
+    vec3 ng = normalize(tbn[2]);
 
     // Compute normals:
     NormalInfo info;
@@ -216,9 +229,8 @@ NormalInfo getNormalInfo(vec3 v)
 #else
     info.n = ng;
 #endif
-    info.t = t;
-    info.b = b;
-    info.tbn = tbn;
+    info.t = normalize(tbn[0]);
+    info.b = normalize(tbn[1]);
 
 #if DEBUG == DEBUG_TANGENT_W
     // only run this if debug channel is enabled
@@ -232,9 +244,15 @@ NormalInfo getNormalInfo(vec3 v)
 vec3 getClearcoatNormal(NormalInfo normalInfo)
 {
 #ifdef HAS_CLEARCOAT_NORMAL_MAP
-    vec3 n = texture(u_ClearcoatNormalSampler, getClearcoatNormalUV()).rgb * 2.0 - vec3(1.0);
+    vec2 UV = getClearcoatNormalUV();
+#ifdef HAS_CLEARCOATNORMAL_UV_TRANSFORM
+    mat3 tbn = getTangentFrame(UV, u_ClearcoatNormalUVTransform);
+#else
+    mat3 tbn = getTangentFrame(UV, mat3(1.0));
+#endif
+    vec3 n = texture(u_ClearcoatNormalSampler, UV).rgb * 2.0 - vec3(1.0);
     n *= vec3(u_ClearcoatNormalScale, u_ClearcoatNormalScale, 1.0);
-    n = normalize(normalInfo.tbn * normalize(n));
+    n = normalize(tbn * normalize(n));
     return n;
 #else
     return normalInfo.ng;
