@@ -166,8 +166,17 @@ void main()
     v_TangentWSign = a_tangent.w;
 #endif
 #ifdef HAS_VERT_NORMAL_UV_TRANSFORM
-    tangentW = u_vertNormalUVTransform * tangentW;
-    bitangentW = u_vertNormalUVTransform * bitangentW;
+    // The normal map's axes follow the transformed UVs, so turn the tangent within the
+    // surface by the inverse of the UV transform's linear part. Only its direction matters,
+    // so dividing by the determinant reduces to its sign; mirrored UVs flip the bitangent.
+    // The bitangent points along -dP/dv, which flips the sign of the off-diagonal term.
+    mat2 uvLinear = mat2(u_vertNormalUVTransform);
+    float uvDeterminant = determinant(uvLinear);
+    if (uvDeterminant != 0.0) {
+        float uvSign = sign(uvDeterminant);
+        tangentW = uvSign * (uvLinear[1][1] * normalize(tangentW) + uvLinear[0][1] * normalize(bitangentW));
+        bitangentW = cross(normalW, tangentW) * a_tangent.w * uvSign;
+    }
 #endif
 
     bitangentW = normalize(bitangentW);

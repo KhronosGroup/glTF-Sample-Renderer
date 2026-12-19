@@ -172,7 +172,6 @@ NormalInfo getNormalInfo(vec3 v)
     // exactly that, and normalizing the vectors separately skews the result wherever
     // vertex normals diverge across a face, such as on smooth-shaded edges.
     tbn = v_TBN;
-#ifndef HAS_NORMAL_UV_TRANSFORM
     // MikkTSpace leaves open whether the bitangent is computed per vertex or per pixel,
     // but baker and renderer must agree. Compute it per pixel, as Blender does. The
     // interpolated per-vertex bitangent only supplies the handedness.
@@ -180,7 +179,6 @@ NormalInfo getNormalInfo(vec3 v)
     if (dot(tbn[1], v_TBN[1]) < 0.0) {
         tbn[1] = -tbn[1];
     }
-#endif
     t = normalize(tbn[0]);
     b = normalize(tbn[1]);
     ng = normalize(tbn[2]);
