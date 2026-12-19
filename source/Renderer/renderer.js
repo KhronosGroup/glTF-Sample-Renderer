@@ -22,6 +22,7 @@ import cubemapFragShader from "./shaders/cubemap.frag";
 import debugShapeVertShader from "./shaders/debug_shape.vert";
 import debugShapeFragShader from "./shaders/debug_shape.frag";
 import scatterShader from "./shaders/scatter.frag";
+import transmissionBackfaceShader from "./shaders/transmission_backface.frag";
 import simpleFragShader from "./shaders/simple.frag";
 import wireframeFragShader from "./shaders/wireframe.frag";
 import specularGlossinesShader from "./shaders/specular_glossiness.frag";
@@ -142,6 +143,7 @@ class gltfRenderer {
         shaderSources.set("functions.glsl", shaderFunctions);
         shaderSources.set("animation.glsl", animationShader);
         shaderSources.set("scatter.frag", scatterShader);
+        shaderSources.set("transmission_backface.frag", transmissionBackfaceShader);
         shaderSources.set("cubemap.vert", cubemapVertShader);
         shaderSources.set("cubemap.frag", cubemapFragShader);
         shaderSources.set("debug_shape.vert", debugShapeVertShader);
@@ -274,7 +276,36 @@ class gltfRenderer {
             context.framebufferTexture2D(context.FRAMEBUFFER, context.COLOR_ATTACHMENT0, context.TEXTURE_2D, this.scatterFrontTexture, 0);
             context.framebufferTexture2D(context.FRAMEBUFFER, context.DEPTH_ATTACHMENT, context.TEXTURE_2D, this.scatterDepthTexture, 0);
             context.drawBuffers([context.COLOR_ATTACHMENT0]);
-            
+
+            // Colors of the nearest back face of each transmissive volume, sampled by the
+            // front faces to tint light again where it leaves the volume. Same size and
+            // projection as the transmission framebuffer.
+            const createBackfaceTexture = () => {
+                const texture = context.createTexture();
+                context.bindTexture(context.TEXTURE_2D, texture);
+                context.texParameteri(context.TEXTURE_2D, context.TEXTURE_MIN_FILTER, context.LINEAR);
+                context.texParameteri(context.TEXTURE_2D, context.TEXTURE_MAG_FILTER, context.LINEAR);
+                context.texParameteri(context.TEXTURE_2D, context.TEXTURE_WRAP_S, context.CLAMP_TO_EDGE);
+                context.texParameteri(context.TEXTURE_2D, context.TEXTURE_WRAP_T, context.CLAMP_TO_EDGE);
+                context.texImage2D(context.TEXTURE_2D, 0, context.RGBA8, this.opaqueFramebufferWidth, this.opaqueFramebufferHeight, 0, context.RGBA, context.UNSIGNED_BYTE, null);
+                context.bindTexture(context.TEXTURE_2D, null);
+                return texture;
+            };
+            this.backfaceBaseColorTexture = createBackfaceTexture();
+            this.backfaceDiffuseTransmissionTexture = createBackfaceTexture();
+            this.backfaceDepthRenderBuffer = context.createRenderbuffer();
+            context.bindRenderbuffer(context.RENDERBUFFER, this.backfaceDepthRenderBuffer);
+            context.renderbufferStorage(context.RENDERBUFFER, context.DEPTH_COMPONENT16, this.opaqueFramebufferWidth, this.opaqueFramebufferHeight);
+            context.bindRenderbuffer(context.RENDERBUFFER, null);
+
+            this.backfaceFramebuffer = context.createFramebuffer();
+            context.bindFramebuffer(context.FRAMEBUFFER, this.backfaceFramebuffer);
+            context.framebufferTexture2D(context.FRAMEBUFFER, context.COLOR_ATTACHMENT0, context.TEXTURE_2D, this.backfaceBaseColorTexture, 0);
+            context.framebufferTexture2D(context.FRAMEBUFFER, context.COLOR_ATTACHMENT1, context.TEXTURE_2D, this.backfaceDiffuseTransmissionTexture, 0);
+            context.framebufferRenderbuffer(context.FRAMEBUFFER, context.DEPTH_ATTACHMENT, context.RENDERBUFFER, this.backfaceDepthRenderBuffer);
+            context.drawBuffers([context.COLOR_ATTACHMENT0, context.COLOR_ATTACHMENT1]);
+            context.bindFramebuffer(context.FRAMEBUFFER, null);
+
             this.pickingIDTexture = context.createTexture();
             context.bindTexture(context.TEXTURE_2D, this.pickingIDTexture);
             context.texParameteri(context.TEXTURE_2D, context.TEXTURE_MIN_FILTER, context.NEAREST);
@@ -818,6 +849,17 @@ class gltfRenderer {
                 drawable.primitive.extensions?.KHR_gaussian_splatting === undefined
         );
 
+        // Volumes whose light leaves through a back face that tints it again.
+        this.backfaceDrawables = drawables.filter((drawable) => {
+            const extensions = materialOf(drawable).extensions;
+            return (
+                extensions?.KHR_materials_volume !== undefined &&
+                (extensions.KHR_materials_transmission !== undefined ||
+                    extensions.KHR_materials_diffuse_transmission !== undefined) &&
+                drawable.primitive.extensions?.KHR_gaussian_splatting === undefined
+            );
+        });
+
         this.scatterDrawables = drawables.filter(
             (drawable) =>
                 materialOf(drawable).extensions !== undefined &&
@@ -1031,6 +1073,42 @@ class gltfRenderer {
             this.webGl.context.bindFramebuffer(this.webGl.context.FRAMEBUFFER, null);
         }
 
+        const extensions = state.renderingParameters.enabledExtensions;
+        const backfaceEnabled =
+            this.backfaceDrawables.length > 0 &&
+            extensions.KHR_materials_volume &&
+            (extensions.KHR_materials_transmission || extensions.KHR_materials_diffuse_transmission);
+
+        // Back faces of transmissive volumes: their colors tint the light a second
+        // time where it leaves the volume. Only the nearest back face is kept.
+        if (backfaceEnabled) {
+            const gl = this.webGl.context;
+            const viewport = gl.getParameter(gl.VIEWPORT);
+            gl.bindFramebuffer(gl.FRAMEBUFFER, this.backfaceFramebuffer);
+            gl.viewport(0, 0, this.opaqueFramebufferWidth, this.opaqueFramebufferHeight);
+            gl.clearColor(0, 0, 0, 0);
+            gl.clear(GL.COLOR_BUFFER_BIT | GL.DEPTH_BUFFER_BIT);
+            for (const drawable of this.backfaceDrawables) {
+                this.drawPrimitive(
+                    state,
+                    { transmissionBackface: true },
+                    drawable.primitive,
+                    drawable.node,
+                    this.viewProjectionMatrix
+                );
+            }
+            // The environment renderer does not set the cull state, so do not leave it on front faces.
+            gl.cullFace(GL.BACK);
+            gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+            gl.viewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+        }
+        const backfaceTextures = backfaceEnabled
+            ? {
+                  transmissionBackfaceBaseColor: this.backfaceBaseColorTexture,
+                  transmissionBackfaceDiffuseTransmission: this.backfaceDiffuseTransmissionTexture
+              }
+            : {};
+
         let pickingProjection = undefined;
         let pickingViewProjection = mat4.create();
 
@@ -1160,7 +1238,7 @@ class gltfRenderer {
                 const instanceOffset = instanceWorldTransforms[drawableCounter];
                 drawableCounter++;
 
-                let sampledTextures = {};
+                let sampledTextures = { ...backfaceTextures };
                 if (scatterEnabled) {
                     sampledTextures.scatterSampleTexture = this.scatterFrontTexture;
                     sampledTextures.scatterDepthSampleTexture = this.scatterDepthTexture;
@@ -1319,7 +1397,7 @@ class gltfRenderer {
             renderpassConfiguration.frameBufferSize = [this.currentWidth, this.currentHeight];
             const instanceOffset = instanceWorldTransforms[drawableCounter];
             drawableCounter++;
-            let sampledTextures = {};
+            let sampledTextures = { ...backfaceTextures };
             if (scatterEnabled) {
                 sampledTextures.scatterSampleTexture = this.scatterFrontTexture;
                 sampledTextures.scatterDepthSampleTexture = this.scatterDepthTexture;
@@ -1346,7 +1424,7 @@ class gltfRenderer {
             let renderpassConfiguration = {};
             renderpassConfiguration.linearOutput = true;
             renderpassConfiguration.frameBufferSize = [this.currentWidth, this.currentHeight];
-            let sampledTextures = {};
+            let sampledTextures = { ...backfaceTextures };
             sampledTextures.transmissionSampleTexture = this.opaqueRenderTexture;
             if (scatterEnabled) {
                 sampledTextures.scatterSampleTexture = this.scatterFrontTexture;
@@ -2178,6 +2256,15 @@ class gltfRenderer {
         {
             fragDefines.push("TRANSMISSION_PASS 1");
         }
+        const sampleBackface =
+            sampledTextures?.transmissionBackfaceBaseColor !== undefined &&
+            fragDefines.includes("MATERIAL_VOLUME 1") &&
+            (fragDefines.includes("MATERIAL_TRANSMISSION 1") ||
+                fragDefines.includes("MATERIAL_DIFFUSE_TRANSMISSION 1"));
+        if (sampleBackface)
+        {
+            fragDefines.push("TRANSMISSION_BACKFACE 1");
+        }
         if (this.drawsWireframe(state, primitive, renderpassConfiguration)) {
             fragDefines.push(`WIREFRAME_BRIGHTEN ${WIREFRAME_SURFACE_BRIGHTEN.toFixed(2)}`);
         }
@@ -2208,6 +2295,8 @@ class gltfRenderer {
             fragmentShader = "specular_glossiness.frag";
         } else if (renderpassConfiguration.scatter) {
             fragmentShader = "scatter.frag";
+        } else if (renderpassConfiguration.transmissionBackface) {
+            fragmentShader = "transmission_backface.frag";
         }
 
         const fragmentHash = this.shaderCache.selectShader(fragmentShader, fragDefines);
@@ -2276,7 +2365,12 @@ class gltfRenderer {
             this.webGl.context.frontFace(GL.CCW);
         }
 
-        if (material.doubleSided || renderpassConfiguration.picking)
+        if (renderpassConfiguration.transmissionBackface)
+        {
+            this.webGl.context.enable(GL.CULL_FACE);
+            this.webGl.context.cullFace(GL.FRONT);
+        }
+        else if (material.doubleSided || renderpassConfiguration.picking)
         {
             this.webGl.context.disable(GL.CULL_FACE);
             this.webGl.context.cullFace(GL.BACK);
@@ -2287,7 +2381,7 @@ class gltfRenderer {
             this.webGl.context.cullFace(GL.BACK);
         }
     
-        if (material.alphaMode === 'BLEND' && !renderpassConfiguration.picking)
+        if (material.alphaMode === 'BLEND' && !renderpassConfiguration.picking && !renderpassConfiguration.transmissionBackface)
         {
             this.webGl.context.enable(GL.BLEND);
             this.webGl.context.blendFuncSeparate(GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA, GL.ONE, GL.ONE_MINUS_SRC_ALPHA);
@@ -2470,6 +2564,24 @@ class gltfRenderer {
 	            this.shader.updateUniformArray("u_ScatterSamples", gltfMaterial.scatterSamples);
 	        }
 	
+	        if (sampleBackface)
+	        {
+	            const gl = this.webGl.context;
+	            gl.activeTexture(GL.TEXTURE0 + textureCount);
+	            gl.bindTexture(gl.TEXTURE_2D, sampledTextures.transmissionBackfaceBaseColor);
+	            gl.uniform1i(this.shader.getUniformLocation("u_TransmissionBackfaceBaseColorSampler"), textureCount);
+	            textureCount++;
+
+	            gl.activeTexture(GL.TEXTURE0 + textureCount);
+	            gl.bindTexture(gl.TEXTURE_2D, sampledTextures.transmissionBackfaceDiffuseTransmission);
+	            gl.uniform1i(this.shader.getUniformLocation("u_TransmissionBackfaceDiffuseTransmissionSampler"), textureCount);
+	            textureCount++;
+
+	            gl.uniformMatrix4fv(this.shader.getUniformLocation("u_ModelMatrix"), false, worldTransform);
+	            gl.uniformMatrix4fv(this.shader.getUniformLocation("u_ViewMatrix"), false, this.viewMatrix);
+	            gl.uniformMatrix4fv(this.shader.getUniformLocation("u_ProjectionMatrix"), false, this.projMatrix);
+	        }
+
 	        if(sampledTextures?.transmissionSampleTexture !== undefined &&
 	            state.environment &&
 	            state.renderingParameters.enabledExtensions.KHR_materials_transmission)
