@@ -166,17 +166,24 @@ NormalInfo getNormalInfo(vec3 v)
     // Compute geometrical TBN:
 #ifdef HAS_NORMAL_VEC3
 #ifdef HAS_TANGENT_VEC4
-    // Trivial TBN computation, present as vertex attribute.
-    // Normalize eigenvectors as matrix is linearly interpolated.
-    t = normalize(v_TBN[0]);
-    b = normalize(v_TBN[1]);
-    ng = normalize(v_TBN[2]);
     // MikkTSpace, which glTF prescribes for tangents, requires normal maps to be
     // decoded with the interpolated basis as it is, without normalizing each vector:
     // normalize(ntex.x * T + ntex.y * B + ntex.z * N). Baking tools encode against
     // exactly that, and normalizing the vectors separately skews the result wherever
     // vertex normals diverge across a face, such as on smooth-shaded edges.
     tbn = v_TBN;
+#ifndef HAS_NORMAL_UV_TRANSFORM
+    // MikkTSpace leaves open whether the bitangent is computed per vertex or per pixel,
+    // but baker and renderer must agree. Compute it per pixel, as Blender does. The
+    // interpolated per-vertex bitangent only supplies the handedness.
+    tbn[1] = cross(v_TBN[2], v_TBN[0]);
+    if (dot(tbn[1], v_TBN[1]) < 0.0) {
+        tbn[1] = -tbn[1];
+    }
+#endif
+    t = normalize(tbn[0]);
+    b = normalize(tbn[1]);
+    ng = normalize(tbn[2]);
 #else
     // Normals are either present as vertex attributes or approximated.
     ng = normalize(v_Normal);
