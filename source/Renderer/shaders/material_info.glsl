@@ -145,9 +145,24 @@ void getDerivativeTangentFrame(vec3 ng, vec3 dPdu, vec3 dPdv, out vec3 t, out ve
     }
 }
 
-// Tangent frame for decoding a normal map sampled at uv. uvTransform is the texture's
-// KHR_texture_transform matrix, so every normal map gets a frame that follows its own UVs.
-mat3 getTangentFrame(vec2 uv, mat3 uvTransform)
+// Directions of dP/du and dP/dv from screen-space derivatives. Their lengths keep their
+// ratio but not their scale, since dividing by the determinant of the UV derivatives is
+// reduced to taking its sign.
+void getUVDirections(vec2 uv, out vec3 dPdu, out vec3 dPdv)
+{
+    vec2 uv_dx = dFdx(uv);
+    vec2 uv_dy = dFdy(uv);
+    vec3 pos_dx = dFdx(v_Position);
+    vec3 pos_dy = dFdy(v_Position);
+    float uvSign = sign(uv_dx.s * uv_dy.t - uv_dy.s * uv_dx.t);
+    dPdu = (uv_dy.t * pos_dx - uv_dx.t * pos_dy) * uvSign;
+    dPdv = (uv_dx.s * pos_dy - uv_dy.s * pos_dx) * uvSign;
+}
+
+// Tangent frame for decoding a normal map sampled at uv. The tangent attribute belongs to
+// tangentUV; uvDiffers tells whether the two can differ, through KHR_texture_transform or
+// another UV set. It must not vary between pixels.
+mat3 getTangentFrame(vec2 uv, vec2 tangentUV, bool uvDiffers)
 {
     mat3 tbn;
 
@@ -158,40 +173,45 @@ mat3 getTangentFrame(vec2 uv, mat3 uvTransform)
     // exactly that, and normalizing the vectors separately skews the result wherever
     // vertex normals diverge across a face, such as on smooth-shaded edges.
     tbn = v_TBN;
+    bool isMirrored = false;
 
-    // Turn the tangent within the surface by the inverse of the UV transform's linear
-    // part. Only its direction matters, so dividing by the determinant reduces to its
-    // sign. The bitangent points along -dP/dv, hence the sign of the second term.
-    float uvDeterminant = determinant(mat2(uvTransform));
-    if (uvDeterminant != 0.0) {
-        vec2 turn = sign(uvDeterminant) * normalize(vec2(uvTransform[1][1], uvTransform[0][1]));
-        tbn[0] = turn.x * v_TBN[0] + turn.y * v_TBN[1];
+#ifndef NOT_TRIANGLE
+    if (uvDiffers) {
+        // Within the triangle, T stands for the direction of tangentUV's dP/du and B for
+        // the one perpendicular to it, towards -dP/dv. Turn T to uv's dP/du by measuring
+        // that along both.
+        vec3 dPdu, dPdv, tangentDPdu, tangentDPdv;
+        getUVDirections(uv, dPdu, dPdv);
+        getUVDirections(tangentUV, tangentDPdu, tangentDPdv);
+        // Normalize before multiplying further, as the products underflow on small models.
+        if (dot(dPdu, dPdu) > 0.0 && dot(tangentDPdu, tangentDPdu) > 0.0) {
+            vec3 uDirection = normalize(dPdu);
+            vec3 along = normalize(tangentDPdu);
+            vec3 perpendicular = normalize(along * dot(along, tangentDPdv) - tangentDPdv);
+            tbn[0] = dot(uDirection, along) * v_TBN[0] + dot(uDirection, perpendicular) * v_TBN[1];
+            vec3 surfaceNormal = cross(perpendicular, along);
+            isMirrored = dot(cross(uDirection, normalize(dPdv)), surfaceNormal) < 0.0;
+        }
     }
+#endif
 
     // MikkTSpace leaves open whether the bitangent is computed per vertex or per pixel,
     // but baker and renderer must agree. Compute it per pixel, as Blender does. The
     // interpolated per-vertex bitangent only supplies the handedness, which mirrored
     // UVs flip.
     tbn[1] = cross(tbn[2], tbn[0]);
-    if ((dot(cross(v_TBN[2], v_TBN[0]), v_TBN[1]) < 0.0) != (uvDeterminant < 0.0)) {
+    if ((dot(cross(v_TBN[2], v_TBN[0]), v_TBN[1]) < 0.0) != isMirrored) {
         tbn[1] = -tbn[1];
     }
 #else
-    // dP/du and dP/dv from screen-space derivatives. Only their directions are used,
-    // so dividing by the determinant of the UV derivatives reduces to taking its sign.
-    vec2 uv_dx = dFdx(uv);
-    vec2 uv_dy = dFdy(uv);
-    vec3 pos_dx = dFdx(v_Position);
-    vec3 pos_dy = dFdy(v_Position);
-    float uvSign = sign(uv_dx.s * uv_dy.t - uv_dy.s * uv_dx.t);
-    vec3 dPdu = (uv_dy.t * pos_dx - uv_dx.t * pos_dy) * uvSign;
-    vec3 dPdv = (uv_dx.s * pos_dy - uv_dy.s * pos_dx) * uvSign;
+    vec3 dPdu, dPdv;
+    getUVDirections(uv, dPdu, dPdv);
 
     // Normals are either present as vertex attributes or approximated.
 #ifdef HAS_NORMAL_VEC3
     tbn[2] = normalize(v_Normal);
 #else
-    tbn[2] = normalize(cross(pos_dx, pos_dy));
+    tbn[2] = normalize(cross(dFdx(v_Position), dFdy(v_Position)));
 #endif
     getDerivativeTangentFrame(tbn[2], dPdu, dPdv, tbn[0], tbn[1]);
 #endif
@@ -212,10 +232,11 @@ NormalInfo getNormalInfo(vec3 v)
 {
     vec2 UV = getNormalUV();
 #ifdef HAS_NORMAL_UV_TRANSFORM
-    mat3 tbn = getTangentFrame(UV, u_NormalUVTransform);
+    const bool uvDiffers = true;
 #else
-    mat3 tbn = getTangentFrame(UV, mat3(1.0));
+    const bool uvDiffers = false;
 #endif
+    mat3 tbn = getTangentFrame(UV, getTexCoord(u_NormalUVSet), uvDiffers);
     vec3 ng = normalize(tbn[2]);
 
     // Compute normals:
@@ -245,11 +266,18 @@ vec3 getClearcoatNormal(NormalInfo normalInfo)
 {
 #ifdef HAS_CLEARCOAT_NORMAL_MAP
     vec2 UV = getClearcoatNormalUV();
-#ifdef HAS_CLEARCOATNORMAL_UV_TRANSFORM
-    mat3 tbn = getTangentFrame(UV, u_ClearcoatNormalUVTransform);
-#else
-    mat3 tbn = getTangentFrame(UV, mat3(1.0));
+    int tangentUVSet = u_ClearcoatNormalUVSet;
+    bool uvDiffers = false;
+#if defined(HAS_GENERATED_TANGENTS) && defined(HAS_NORMAL_MAP)
+    // Generated tangents follow the base normal map, which may use another UV set.
+    // Tangents from the file define the tangent space of both maps.
+    tangentUVSet = u_NormalUVSet;
+    uvDiffers = tangentUVSet != u_ClearcoatNormalUVSet;
 #endif
+#ifdef HAS_CLEARCOATNORMAL_UV_TRANSFORM
+    uvDiffers = true;
+#endif
+    mat3 tbn = getTangentFrame(UV, getTexCoord(tangentUVSet), uvDiffers);
     vec3 n = texture(u_ClearcoatNormalSampler, UV).rgb * 2.0 - vec3(1.0);
     n *= vec3(u_ClearcoatNormalScale, u_ClearcoatNormalScale, 1.0);
     n = normalize(tbn * normalize(n));

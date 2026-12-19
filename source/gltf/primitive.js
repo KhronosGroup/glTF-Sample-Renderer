@@ -93,6 +93,7 @@ class gltfPrimitive extends GltfObject {
         this.hasJoints = false;
         this.hasNormals = false;
         this.hasTangents = false;
+        this.hasGeneratedTangents = false;
         this.hasTexcoord = false;
         this.hasColor = false;
         // glTF set index -> shader slot, since 2.1 allows non-sequential set indices.
@@ -392,6 +393,10 @@ class gltfPrimitive extends GltfObject {
             const tangentHash = `${this.indices}_${this.attributes.POSITION}_${this.attributes.NORMAL}_${this.attributes[tangentTexCoord]}`;
             this.unweld(gltf);
             this.generateTangents(gltf, tangentHash, tangentTexCoord);
+            this.hasGeneratedTangents = this.attributes.TANGENT !== undefined;
+        }
+        if (this.hasGeneratedTangents) {
+            this.defines.push("HAS_GENERATED_TANGENTS 1");
         }
 
         // VERTEX ATTRIBUTES
