@@ -1485,11 +1485,15 @@ class gltfPrimitive extends GltfObject {
     /**
      * The texture coordinates missing tangents are generated from. The spec calls for
      * "the texture coordinates associated with the normal texture", which may be any
-     * set, including one chosen by KHR_texture_transform. Without a normal texture, or
+     * set, including one chosen by KHR_texture_transform. Without a normal texture, the
+     * clearcoat normal texture is the one that needs the tangents. Without either, or
      * when the primitive lacks that set, the primary set is used.
      */
     tangentTexCoordAttribute(gltf) {
-        const normalTexture = gltf.materials?.[this.material]?.normalTexture;
+        const material = gltf.materials?.[this.material];
+        const normalTexture =
+            material?.normalTexture ??
+            material?.extensions?.KHR_materials_clearcoat?.clearcoatNormalTexture;
         if (normalTexture !== undefined) {
             const set =
                 normalTexture.extensions?.KHR_texture_transform?.texCoord ??

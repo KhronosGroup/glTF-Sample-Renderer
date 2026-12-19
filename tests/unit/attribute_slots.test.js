@@ -212,6 +212,22 @@ describe("tangentTexCoordAttribute", () => {
         expect(primitiveWithMaterial(attributes).tangentTexCoordAttribute(gltf)).toBe("TEXCOORD_1");
     });
 
+    it("uses the clearcoat normal texture's set without a normal texture", () => {
+        const KHR_materials_clearcoat = { clearcoatNormalTexture: { texCoord: 1 } };
+        const gltf = { materials: [{ extensions: { KHR_materials_clearcoat } }] };
+
+        expect(primitiveWithMaterial(attributes).tangentTexCoordAttribute(gltf)).toBe("TEXCOORD_1");
+    });
+
+    it("prefers the normal texture's set over the clearcoat normal texture's", () => {
+        const KHR_materials_clearcoat = { clearcoatNormalTexture: { texCoord: 1 } };
+        const gltf = {
+            materials: [{ normalTexture: { texCoord: 0 }, extensions: { KHR_materials_clearcoat } }]
+        };
+
+        expect(primitiveWithMaterial(attributes).tangentTexCoordAttribute(gltf)).toBe("TEXCOORD_0");
+    });
+
     it("falls back to the primary set without a normal texture", () => {
         const gltf = { materials: [{}] };
 
