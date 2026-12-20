@@ -164,6 +164,7 @@ class gltfRenderer {
         this.viewMatrix = mat4.create();
         this.projMatrix = mat4.create();
         this.viewProjectionMatrix = mat4.create();
+        this.environmentViewProjectionMatrix = mat4.create();
 
         this.currentViewPoint = vec4.create();
 
@@ -969,6 +970,11 @@ class gltfRenderer {
         }
 
         mat4.multiply(this.viewProjectionMatrix, this.projMatrix, this.viewMatrix);
+        mat4.multiply(
+            this.environmentViewProjectionMatrix,
+            currentCamera.getEnvironmentProjectionMatrix(projectionAspect),
+            this.viewMatrix
+        );
 
         this.cullByBoundingVolume(state);
         this.updateClippingPlanes(state);
@@ -1141,7 +1147,7 @@ class gltfRenderer {
             // Render environment for the transmission background
             this.environmentRenderer.drawEnvironmentMap(
                 this.webGl,
-                this.viewProjectionMatrix,
+                this.environmentViewProjectionMatrix,
                 state,
                 this.shaderCache,
                 ["TRANSMISSION_PASS 1"]
@@ -1262,7 +1268,7 @@ class gltfRenderer {
         // Environment (always linear in this pass)
         this.environmentRenderer.drawEnvironmentMap(
             this.webGl,
-            this.viewProjectionMatrix,
+            this.environmentViewProjectionMatrix,
             state,
             this.shaderCache,
             ["LINEAR_OUTPUT 1"]

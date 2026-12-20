@@ -49,3 +49,19 @@ describe("camera view point", () => {
         [0, 0, 1, 0].forEach((value, i) => expect(inView[i]).toBeCloseTo(value));
     });
 });
+
+describe("environment projection", () => {
+    test("shows an orthographic camera's background in perspective", () => {
+        const { camera } = nodeCamera("orthographic");
+        const projection = camera.getEnvironmentProjectionMatrix(2);
+        const scale = 1 / Math.tan(camera.perspective.yfov / 2);
+        expect(projection[5]).toBeCloseTo(scale);
+        expect(projection[0]).toBeCloseTo(scale / 2);
+        expect(projection[11]).toBe(-1);
+    });
+
+    test("is the projection of a perspective camera", () => {
+        const { camera } = nodeCamera("perspective");
+        expect(camera.getEnvironmentProjectionMatrix(2)).toEqual(camera.getProjectionMatrix(2));
+    });
+});

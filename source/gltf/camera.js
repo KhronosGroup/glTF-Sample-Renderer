@@ -75,6 +75,17 @@ class gltfCamera extends GltfObject {
         return projection;
     }
 
+    // The projection for the environment background. The parallel rays of an orthographic
+    // camera would all hit the same point of the infinitely distant environment, so its
+    // background is shown in perspective instead.
+    getEnvironmentProjectionMatrix(aspectRatio) {
+        if (this.type === "orthographic") {
+            // The depth range is irrelevant, the background is drawn at the far plane.
+            return mat4.perspective(mat4.create(), this.perspective.yfov, aspectRatio, 0.1, 1);
+        }
+        return this.getProjectionMatrix(aspectRatio);
+    }
+
     getNearPlaneForPixel(x, y, width, height) {
         let subRight, subTop, subLeft, subBottom;
         if (this.type === "perspective") {
