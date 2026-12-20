@@ -315,6 +315,25 @@ void main()
     vec3 f_specular_transmission = vec3(0.0);
     vec3 f_diffuse_transmission = vec3(0.0);
 
+    // Transmitted light is tinted where it enters the volume and again where it leaves
+    // through the back face: by the base color for specular transmission and by the
+    // diffuse transmission color for diffuse transmission.
+    vec3 exitBaseColor = vec3(1.0);
+    vec3 exitDiffuseTransmissionColor = vec3(1.0);
+#ifdef TRANSMISSION_BACKFACE
+    if (materialInfo.thickness > 0.0)
+    {
+#ifdef MATERIAL_TRANSMISSION
+        vec3 exitPosition = v_Position + getVolumeTransmissionRay(n, v, materialInfo.thickness, materialInfo.ior, u_ModelMatrix);
+        exitBaseColor = getBackfaceColor(u_TransmissionBackfaceBaseColorSampler, v_Position, exitPosition);
+#endif
+#ifdef MATERIAL_DIFFUSE_TRANSMISSION
+        // Diffuse transmission does not refract, so the light leaves straight behind.
+        exitDiffuseTransmissionColor = getBackfaceColor(u_TransmissionBackfaceDiffuseTransmissionSampler, v_Position, v_Position);
+#endif
+    }
+#endif
+
     float clearcoatFactor = 0.0;
     vec3 clearcoatFresnel = vec3(0);
 
@@ -363,7 +382,7 @@ void main()
     f_diffuse = getDiffuseLight(n) * baseColor.rgb ;
 
 #ifdef MATERIAL_DIFFUSE_TRANSMISSION
-    diffuseTransmissionIBL = getDiffuseLight(-n) * materialInfo.diffuseTransmissionColorFactor;
+    diffuseTransmissionIBL = getDiffuseLight(-n) * materialInfo.diffuseTransmissionColorFactor * exitDiffuseTransmissionColor;
 #ifdef MATERIAL_VOLUME
         diffuseTransmissionIBL = applyVolumeAttenuation(diffuseTransmissionIBL, diffuseTransmissionThickness, materialInfo.attenuationColor, materialInfo.attenuationDistance);
 #endif
@@ -380,6 +399,7 @@ void main()
         materialInfo.perceptualRoughness,
         baseColor.rgb, v_Position, u_ModelMatrix, u_ViewMatrix, u_ProjectionMatrix,
         materialInfo.ior, materialInfo.thickness, materialInfo.attenuationColor, materialInfo.attenuationDistance, materialInfo.dispersion);
+    f_specular_transmission *= exitBaseColor;
 
 #ifdef MATERIAL_SCATTER
     if (materialInfo.thickness <= 0.0) {
@@ -517,7 +537,7 @@ void main()
         l_diffuse = l_diffuse * (1.0 - materialInfo.diffuseTransmissionFactor);
         if (dot(n, l) < 0.0) {
             float diffuseNdotL = clampedDot(-n, l);
-            l_diffuse_btdf = lightIntensity * diffuseNdotL * BRDF_lambertian(materialInfo.diffuseTransmissionColorFactor);
+            l_diffuse_btdf = lightIntensity * diffuseNdotL * BRDF_lambertian(materialInfo.diffuseTransmissionColorFactor * exitDiffuseTransmissionColor);
 
 #ifdef MATERIAL_VOLUME
             l_diffuse_btdf = applyVolumeAttenuation(l_diffuse_btdf, diffuseTransmissionThickness, materialInfo.attenuationColor, materialInfo.attenuationDistance);
@@ -536,7 +556,7 @@ void main()
         pointToLight -= transmissionRay;
         l = normalize(pointToLight);
 
-        vec3 transmittedLight = lightIntensity * getPunctualRadianceTransmission(n, v, l, materialInfo.alphaRoughness, baseColor.rgb, materialInfo.ior);
+        vec3 transmittedLight = lightIntensity * getPunctualRadianceTransmission(n, v, l, materialInfo.alphaRoughness, baseColor.rgb * exitBaseColor, materialInfo.ior);
 
 #ifdef MATERIAL_VOLUME
         transmittedLight = applyVolumeAttenuation(transmittedLight, length(transmissionRay), materialInfo.attenuationColor, materialInfo.attenuationDistance);

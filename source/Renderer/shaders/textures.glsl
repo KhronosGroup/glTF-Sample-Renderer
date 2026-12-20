@@ -464,3 +464,11 @@ vec2 getAnisotropyUV()
 }
 
 #endif
+
+
+#ifdef TRANSMISSION_BACKFACE
+// Colors of the nearest back face of transmissive volumes, premultiplied by coverage
+// (see transmission_backface.frag). Same projection as the transmission framebuffer.
+uniform sampler2D u_TransmissionBackfaceBaseColorSampler;
+uniform sampler2D u_TransmissionBackfaceDiffuseTransmissionSampler;
+#endif
