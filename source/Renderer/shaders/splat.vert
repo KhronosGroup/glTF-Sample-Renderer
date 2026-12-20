@@ -122,6 +122,16 @@ vec3 computeCameraCovariance(mat3 world_covariance, vec3 view_splat_center)
 		0, 0, 0
     );
 
+    if (u_Camera.w == 0.0)
+    {
+        // An orthographic projection scales every splat alike, regardless of its depth.
+        J = mat3(
+            u_FocalLength.x, 0.0, 0.0,
+            0.0, u_FocalLength.y, 0.0,
+            0.0, 0.0, 0.0
+        );
+    }
+
     mat3 W = transpose(mat3(u_ViewMatrix));
 
     // Equation 5
