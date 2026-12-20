@@ -51,7 +51,9 @@ uniform float u_Dispersion;
 // Alpha mode
 uniform float u_AlphaCutoff;
 
-uniform vec3 u_Camera;
+// The camera position (w = 1), or for an orthographic camera the constant direction
+// towards the viewer (w = 0). See gltfCamera.getViewPoint().
+uniform vec4 u_Camera;
 
 uniform uint u_PickingColor;
 
@@ -66,6 +68,14 @@ uniform mat4 u_ProjectionMatrix;
 #if DEBUG == DEBUG_TANGENT_W
 in float v_TangentWSign;
 #endif
+
+
+// Direction from a surface point to the viewer, which is the same everywhere for
+// an orthographic camera.
+vec3 getViewDirection(vec3 position)
+{
+    return normalize(u_Camera.xyz - position * u_Camera.w);
+}
 
 
 struct MaterialInfo

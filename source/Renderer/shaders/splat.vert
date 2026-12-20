@@ -21,7 +21,7 @@ uniform mat3 u_ModelRotationInv;
 uniform uint u_TextureWidth;
 uniform ivec2 u_FramebufferSize;
 uniform vec2 u_FocalLength;
-uniform vec3 u_Camera;
+uniform vec4 u_Camera; // position (w = 1), or direction towards an orthographic viewer (w = 0)
 
 #ifdef USE_CLIPPING
 // Six half spaces forming a cuboid, each pointing at the part that is kept.
@@ -274,7 +274,7 @@ void main()
 
 #ifdef HAS_GAUSSIAN_SPLATTING_DEGREE_1
 
-    vec3 view_dir_world = normalize(splat_center - u_Camera);
+    vec3 view_dir_world = normalize(splat_center * u_Camera.w - u_Camera.xyz);
     vec3 view_dir = u_ModelRotationInv * view_dir_world;   // local-frame direction
 
     float x = view_dir.x;

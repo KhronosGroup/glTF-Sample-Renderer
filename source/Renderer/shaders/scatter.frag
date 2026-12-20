@@ -22,7 +22,7 @@ void main()
     vec4 baseColor = getBaseColor();
     baseColor.a = 1.0;
     vec3 color = vec3(0);
-    vec3 v = normalize(u_Camera - v_Position);
+    vec3 v = getViewDirection(v_Position);
     NormalInfo normalInfo = getNormalInfo(v);
     vec3 n = normalInfo.n;
 

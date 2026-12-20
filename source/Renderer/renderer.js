@@ -165,7 +165,7 @@ class gltfRenderer {
         this.projMatrix = mat4.create();
         this.viewProjectionMatrix = mat4.create();
 
-        this.currentCameraPosition = vec3.create();
+        this.currentViewPoint = vec4.create();
 
         this.lightKey = new gltfLight();
         this.lightFill = new gltfLight();
@@ -956,7 +956,7 @@ class gltfRenderer {
 
         this.projMatrix = currentCamera.getProjectionMatrix(projectionAspect);
         this.viewMatrix = currentCamera.getViewMatrix(state.gltf);
-        this.currentCameraPosition = currentCamera.getPosition(state.gltf);
+        this.currentViewPoint = currentCamera.getViewPoint(state.gltf);
 
         this.visibleLights = this.getVisibleLights(state.gltf, this.nodes);
         if (
@@ -1950,7 +1950,7 @@ class gltfRenderer {
             this.projMatrix[5] * this.currentHeight * 0.5
         );
         this.shader.updateUniform("u_TextureWidth", primitive.splatTextureWidth);
-        this.shader.updateUniform("u_Camera", this.currentCameraPosition);
+        this.shader.updateUniform("u_Camera", this.currentViewPoint);
         if (this.clippingPlanes !== undefined) {
             this.shader.updateUniform("u_ClippingPlanes", this.clippingPlanes);
         }
@@ -2247,7 +2247,7 @@ class gltfRenderer {
         this.shader.updateUniform("u_ModelMatrix", worldTransform);
         this.shader.updateUniform("u_NormalMatrix", normalMatrix);
         this.shader.updateUniform("u_Exposure", state.renderingParameters.exposure);
-        this.shader.updateUniform("u_Camera", this.currentCameraPosition);
+        this.shader.updateUniform("u_Camera", this.currentViewPoint);
         // The channel names a set index in the file, which each primitive resolves against
         // its own slots, so primitives that number their sets differently each show the set
         // the author asked for. -1 when this primitive does not carry it.

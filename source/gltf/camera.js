@@ -1,4 +1,4 @@
-import { mat4, quat, vec3 } from "gl-matrix";
+import { mat4, quat, vec3, vec4 } from "gl-matrix";
 import { GltfObject } from "./gltf_object.js";
 
 class gltfCamera extends GltfObject {
@@ -150,6 +150,18 @@ class gltfCamera extends GltfObject {
         const node = this.getNode(gltf);
         mat4.getTranslation(position, node.worldTransform);
         return position;
+    }
+
+    // The point the scene is viewed from in homogeneous coordinates: the position
+    // (w = 1), or for an orthographic camera, whose view rays are all parallel, the
+    // direction towards the viewer (w = 0).
+    getViewPoint(gltf) {
+        if (this.type === "orthographic") {
+            const [x, y, z] = this.getLookDirection(gltf);
+            return vec4.fromValues(-x, -y, -z, 0);
+        }
+        const [x, y, z] = this.getPosition(gltf);
+        return vec4.fromValues(x, y, z, 1);
     }
 
     getLookDirection(gltf) {
