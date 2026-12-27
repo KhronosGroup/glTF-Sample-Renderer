@@ -2,6 +2,7 @@ import { defineConfig } from "vitest/config";
 import { fileURLToPath } from "node:url";
 
 export default defineConfig({
+    assetsInclude: ["**/*.frag", "**/*.vert", "**/*.glsl"],
     resolve: {
         alias: {
             // Resolve the engine entry through Node's module resolution so the alias
