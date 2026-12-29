@@ -8,6 +8,27 @@ import { gltfTexture } from "./texture.js";
 import { gltfTextureInfo } from "./texture.js";
 import { gltfSampler } from "./sampler.js";
 
+// Intersect the first joint's ancestor chain with each remaining chain.
+// A joint can itself be the lowest common ancestor, including a skin's only joint.
+function commonJointAncestor(nodes, joints) {
+    let root = nodes[joints[0]];
+    const ancestors = new Set();
+    for (let node = root; node; node = node.parentNode) {
+        ancestors.add(node);
+    }
+    for (let i = 1; i < joints.length; ++i) {
+        let joint = nodes[joints[i]];
+        while (joint && !ancestors.has(joint)) {
+            joint = joint.parentNode;
+        }
+        while (root && root !== joint) {
+            ancestors.delete(root);
+            root = root.parentNode;
+        }
+    }
+    return root?.gltfObjectIndex;
+}
+
 class gltfSkin extends GltfObject {
     static animatedProperties = [];
     static readOnlyAnimatedProperties = ["joints", "skeleton"];
@@ -20,6 +41,7 @@ class gltfSkin extends GltfObject {
         this.skeleton = undefined;
 
         // not gltf
+        this.windingNodeIndex = undefined;
         this.jointTextureInfo = undefined;
         this.jointWebGlTexture = undefined;
         this.jointTextureData = undefined;
@@ -67,6 +89,13 @@ class gltfSkin extends GltfObject {
         this.jointTextureInfo = new gltfTextureInfo(gltf.textures.length - 1, 0, true);
         this.jointTextureInfo.samplerName = "u_jointsSampler";
         this.jointTextureInfo.generateMips = false;
+    }
+
+    getWindingTransform(gltf) {
+        // Cache only the index. Animation can change the determinant each frame,
+        // and each instance of an external asset has its own transforms.
+        this.windingNodeIndex ??= this.skeleton ?? commonJointAncestor(gltf.nodes, this.joints);
+        return gltf.nodes[this.windingNodeIndex]?.worldTransform;
     }
 
     computeJoints(gltf, webGlContext) {

@@ -53,6 +53,17 @@ import {
     createLightGizmoLines
 } from "./gizmo_geometry.js";
 
+function activeSkin(parameters, gltf, node, primitive) {
+    if (
+        parameters.skinning &&
+        node.skin !== undefined &&
+        primitive.hasWeights &&
+        primitive.hasJoints
+    ) {
+        return gltf.skins[node.skin];
+    }
+}
+
 const CLIPPING_PLANE_COUNT = 6;
 
 const WORLD_AXES = [
@@ -772,7 +783,7 @@ class gltfRenderer {
             // Disable instancing for skins, morph targets and if the GPU attributes limit is reached.
             // Additionally we define a new id for each instance of the EXT_mesh_gpu_instancing extension.
             if (
-                a.node.skin ||
+                a.node.skin !== undefined ||
                 a.primitive.targets.length > 0 ||
                 a.primitive.glAttributes.length + 4 > this.maxVertAttributes ||
                 a.node.instanceMatrices
@@ -2273,7 +2284,11 @@ class gltfRenderer {
 
         this.updateAnimationUniforms(state, node, primitive);
 
-        if (mat4.determinant(worldTransform) < 0.0)
+        // A skinned primitive takes its winding from the skeleton or the joints'
+        // lowest common ancestor. The mesh node still supplies the unskinned fallback.
+        const skin = activeSkin(state.renderingParameters, gltf, node, primitive);
+        const windingTransform = skin?.getWindingTransform(gltf) ?? worldTransform;
+        if (mat4.determinant(windingTransform) < 0.0)
         {
             this.webGl.context.frontFace(GL.CW);
         }
@@ -2326,7 +2341,7 @@ class gltfRenderer {
             vertexCount = gltfAccessor.count;
 
             const location = this.shader.getAttributeLocation(attribute.name);
-            if (location === null)
+            if (location < 0)
             {
                 continue; // only skip this attribute
             }
@@ -2522,7 +2537,7 @@ class gltfRenderer {
                 continue;
             }
             const location = this.shader.getAttributeLocation(attribute.name);
-            if (location === null)
+            if (location < 0)
             {
                 continue; // skip this attribute
             }
@@ -2699,13 +2714,8 @@ class gltfRenderer {
             textureIndex++;
         }
 
-        if (
-            state.renderingParameters.skinning &&
-            node.skin !== undefined &&
-            primitive.hasWeights &&
-            primitive.hasJoints
-        ) {
-            const skin = gltf.skins[node.skin];
+        const skin = activeSkin(state.renderingParameters, gltf, node, primitive);
+        if (skin !== undefined) {
             const location = this.shader.getUniformLocation(skin.jointTextureInfo.samplerName);
             this.webGl.setTexture(location, gltf, skin.jointTextureInfo, textureIndex); // binds texture and sampler
             textureIndex++;
@@ -2986,12 +2996,7 @@ class gltfRenderer {
 
     pushVertParameterDefines(vertDefines, parameters, gltf, node, primitive, debugOutput) {
         // skinning
-        if (
-            parameters.skinning &&
-            node.skin !== undefined &&
-            primitive.hasWeights &&
-            primitive.hasJoints
-        ) {
+        if (activeSkin(parameters, gltf, node, primitive) !== undefined) {
             vertDefines.push("USE_SKINNING 1");
         }
 
